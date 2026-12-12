@@ -19,6 +19,7 @@ argon2-cffi>=23.1.0,<26
 
 # Uploads
 python-multipart>=0.0.20,<0.1
+pymupdf>=1.24,<2
 
 # Background processing / queue
 redis>=5.2.1,<6

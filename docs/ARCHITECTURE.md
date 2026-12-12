@@ -274,30 +274,26 @@ flowchart TD
 
 ### 5.1 Ingestion and chunking
 
-1. Validate size, MIME and **file signature** (`%PDF-` magic bytes); never trust
-   the client-provided content type.
-2. Store the file under a generated path (`storage/documents/<owner>/<uuid>.pdf`)
-   with the original name kept only in the database.
-3. Extract text page by page with **PyMuPDF**, preserving page numbers and
-   document metadata (title, author, producer).
-4. If a page yields less than a configurable character threshold and OCR is
-   enabled, rasterise that page and run Tesseract. OCR output is marked in chunk
-   metadata so citations can indicate it.
-5. Clean conservatively: normalise Unicode/whitespace, rejoin hyphenated line
-   breaks, drop repeated running headers/footers only when they repeat on most
-   pages. Never remove content aggressively — recall matters more than tidiness.
-6. Chunk with a token-aware recursive splitter (default 900 tokens, 150 overlap)
-   that prefers paragraph → sentence → word boundaries. **Chunks never span
+1. Validate the declared content type, then check the **file signature**
+   (`%PDF-` magic bytes); the client's content type is never trusted alone.
+2. Stream the file to a generated path (`storage/documents/<owner>/<uuid>.pdf`)
+   under a hard size cap; the original name is stored only as display metadata.
+3. Extract text page by page with **PyMuPDF**, preserving page numbers.
+4. OCR is not enabled yet: a PDF with no extractable text is marked `failed`
+   with `ingestion_error_code=no_extractable_text` instead of indexing noise.
+5. Normalise line endings and trim page edges; keep the text otherwise intact
+   because recall matters more than tidiness.
+6. Chunk with overlapping character windows (default 900/150) that **never span
    pages**, guaranteeing exact page citations.
-7. Generate embeddings in batches through a provider interface with retries and
-   backoff; write vectors with metadata
-   `{owner_id, document_id, page, chunk_index, filename}`.
-8. Update `documents.status` and `indexed_at`. Failures set `failed` with a
-   safe `error_message` (no stack traces, no paths).
+7. Phase 4 will generate embeddings through a provider interface and write
+   vectors with `{owner_id, document_id, page, chunk_index, filename}` metadata.
+8. Update `documents.status` and `indexed_at`. Failures set `failed` with a safe
+   `error_message` (no stack traces, no paths) and a machine-readable code.
 
 Statuses: `uploaded → queued → processing → indexed` with `failed` reachable
-from any processing state. Re-indexing is idempotent: vectors are deleted by
-`document_id` before insertion.
+from any processing state. Re-processing is idempotent: existing chunks are
+deleted before insertion. Celery runs ingestion in production; `INGESTION_EAGER`
+runs it inline for local development and tests.
 
 ### 5.2 Retrieval and grounding
 
@@ -474,7 +470,8 @@ small set needs to be provided:
 Everything else — chunk size/overlap, top-k, similarity threshold, context and
 history budgets, token TTLs, pool sizes, upload limits, provider/model names,
 rate limits — has a working default and is only overridden for a specific
-deployment.
+deployment. `INGESTION_EAGER=true` is a development/test convenience that runs
+PDF ingestion inline instead of through Celery; production should leave it off.
 
 Production startup fails fast if `SECRET_KEY` is the placeholder, shorter than
 32 characters, or `DEBUG=true`.
@@ -519,8 +516,8 @@ docmind/
 | --- | --- | --- |
 | 1 ✅ | Architecture, Docker, FastAPI, GraphQL, schema, migrations, health | `alembic upgrade head`, `/health`, 18 tests green |
 | 2 ✅ | Auth: register/login/refresh/logout, lockout, rate limits | Rotation, replay detection and lockout tested; 32 tests green |
-| 3 | Uploads, validation, storage, PyMuPDF extraction, OCR hook | Async ingestion to `indexed`/`failed` |
-| 4 | Chunking, embeddings, Chroma indexing | Idempotent re-index; deletion removes vectors |
+| 3 ✅ | Uploads, PDF extraction, page-aware chunking, async ingestion | Eager and Celery paths tested; 46 tests green |
+| 4 | Embeddings, Chroma indexing, vector cleanup | Idempotent re-index; deletion removes vectors |
 | 5 | RAG retrieval, citations, refusal behaviour | Eval set of grounded questions passes |
 | 6 | Chat CRUD, SSE streaming, stop/regenerate | Cancellation and persistence correct |
 | 7 | Summaries, comparison, extraction, flashcards, quiz | Structured outputs with citations |

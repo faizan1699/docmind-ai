@@ -7,10 +7,9 @@ ask questions in natural language, and get answers grounded in the actual pages
 of your documents — with clickable citations, summaries, comparisons, search and
 study tools. Built as a multi-tenant SaaS with strict ownership isolation.
 
-> **Project status — Phase 2 complete.** Backend foundation, database schema,
-> migrations, containerised infrastructure, health checks and secure
-> authentication are in place. Ingestion, RAG and the Next.js UI land in
-> subsequent phases (see [Roadmap](#roadmap)).
+> **Project status — Phase 3 complete.** Backend foundation, secure
+> authentication and PDF upload/ingestion are in place. RAG, search and the
+> Next.js UI land in subsequent phases (see [Roadmap](#roadmap)).
 
 ---
 
@@ -43,6 +42,12 @@ study tools. Built as a multi-tenant SaaS with strict ownership isolation.
 - Argon2id password hashing, timing-equalised login and database-backed account
   lockout after repeated failures.
 - Redis-backed fixed-window rate limiting on authentication endpoints.
+- Secure PDF upload: declared-type and `%PDF-` magic-byte checks, size caps and
+  sanitised display names.
+- Celery ingestion with PyMuPDF page extraction, page-aware overlapping chunks
+  and idempotent re-processing.
+- Ownership-scoped document library via GraphQL: pagination, search and status
+  filters, rename and delete (file + chunks).
 - Typed, validated configuration with production fail-fast checks.
 - Async SQLAlchemy 2 + Alembic schema for users, documents, chunks,
   collections, conversations, messages and token tables.
@@ -50,12 +55,13 @@ study tools. Built as a multi-tenant SaaS with strict ownership isolation.
 - Structured request logging and CORS allow-list.
 - Liveness and readiness endpoints with database latency.
 - Docker Compose stack: PostgreSQL, Redis, ChromaDB, API, Celery worker.
-- Pytest suite (health, error handling, security primitives, authentication).
+- Pytest suite (health, error handling, security primitives, authentication,
+  uploads, ingestion and document ownership).
 
 **Delivered in later phases**
 
 - Email verification and password-reset flows.
-- Secure PDF upload, validation, async extraction and optional OCR.
+- Optional OCR for scanned PDFs and richer metadata extraction.
 - RAG chat with streaming answers, exact page citations and refusals when
   evidence is insufficient.
 - Smart summaries, document comparison, key-information extraction, flashcards
@@ -188,8 +194,9 @@ curl http://localhost:8000/health
 curl http://localhost:8000/api/v1/health
 ```
 
-Redis, ChromaDB and Celery are only required from Phase 3 onwards; Phase 1
-endpoints do not touch them.
+Redis and Celery are only needed when ingestion runs in the background. For a
+local run without Docker, set `INGESTION_EAGER=true` to process PDFs inline;
+ChromaDB and embeddings arrive in Phase 4.
 
 ### Useful commands
 
@@ -279,11 +286,11 @@ curl -X POST http://localhost:8000/graphql \
 | Type | Operation | Phase | Description |
 | --- | --- | --- | --- |
 | Query | `serviceInfo`, `health` | ✅ 1 | Service metadata and dependency health |
-| Query | `documents`, `document(id)` | 3 | Paginated, filterable library |
-| Query | `collections`, `conversations` | 3/6 | Lists with counts |
+| Query | `documents`, `document(id)` | ✅ 3 | Paginated, filterable library |
+| Query | `collections`, `conversations` | 7/6 | Lists with counts |
 | Query | `conversation(id)` | 6 | History with validated citations |
 | Query | `search(input)` | 5 | Semantic + keyword search |
-| Mutation | `renameDocument`, `deleteDocument` | 3 | Library management |
+| Mutation | `renameDocument`, `deleteDocument` | ✅ 3 | Library management |
 | Mutation | `createCollection`, `updateCollection`, `deleteCollection` | 7 | Collections |
 | Mutation | `createConversation`, `renameConversation`, `deleteConversation` | 6 | Chat management |
 | Mutation | `summarize`, `compareDocuments`, `generateQuiz` | 7 | AI tools |
@@ -299,8 +306,8 @@ curl -X POST http://localhost:8000/graphql \
 | `POST` | `/api/v1/auth/refresh` | ✅ 2 | Rotate refresh token |
 | `POST` | `/api/v1/auth/logout` | ✅ 2 | Revoke session and clear cookie |
 | `GET` | `/api/v1/auth/me` | ✅ 2 | Current user profile |
-| `POST` | `/api/v1/documents/upload` | 3 | Multipart PDF upload |
-| `GET` | `/api/v1/documents/{id}/status` | 3 | Ingestion polling |
+| `POST` | `/api/v1/documents/upload` | ✅ 3 | Multipart PDF upload |
+| `GET` | `/api/v1/documents/{id}/status` | ✅ 3 | Ingestion polling |
 | `POST` | `/api/v1/chat/conversations/{id}/messages` | 6 | Ask; SSE token stream |
 
 Example readiness response:
@@ -336,7 +343,7 @@ Errors:
 
 ```bash
 cd backend
-pytest                                  # 32 tests, SQLite in-memory
+pytest                                  # 46 tests, SQLite in-memory
 pytest --cov=app --cov-report=term-missing
 ruff check app tests
 black --check app tests migrations
@@ -383,8 +390,8 @@ public issue.
 | --- | --- | --- |
 | 1 | Architecture, Docker, schema, migrations, health | ✅ |
 | 2 | Auth, users, refresh rotation, lockout, rate limits | ✅ |
-| 3 | Uploads, PDF extraction, OCR, async ingestion | Next |
-| 4 | Chunking, embeddings, Chroma indexing | Planned |
+| 3 | Uploads, PDF extraction, chunking, async ingestion | ✅ |
+| 4 | Embeddings, Chroma indexing, vector cleanup | Next |
 | 5 | RAG retrieval, citations, search | Planned |
 | 6 | Streaming chat, conversation persistence | Planned |
 | 7 | Summaries, comparison, extraction, study tools | Planned |

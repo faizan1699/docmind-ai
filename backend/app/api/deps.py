@@ -70,6 +70,20 @@ async def get_current_user(
     return user
 
 
+async def resolve_optional_user(request: Request, db: AsyncSession) -> User | None:
+    """Resolve a bearer token for GraphQL without raising on anonymous requests."""
+    token = _bearer_token(request)
+    if token is None:
+        return None
+    try:
+        payload = decode_token(token)
+        user_id = uuid.UUID(payload.sub)
+    except (TokenError, ValueError):
+        return None
+    user = await db.get(User, user_id)
+    return user if user is not None and user.is_active else None
+
+
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
@@ -101,5 +115,6 @@ __all__ = [
     "auth_rate_limit",
     "get_current_user",
     "get_db",
+    "resolve_optional_user",
     "verify_allowed_origin",
 ]

@@ -1,17 +1,27 @@
 """Root GraphQL schema.
 
-Phase 1 exposes service metadata and dependency health. Document, collection,
-conversation, search and AI operations are added in their respective phases.
+System fields are public; document operations require a bearer access token.
+Resolvers are intentionally thin and delegate to the same services as REST.
 """
 
 from __future__ import annotations
 
 import logging
+import uuid
+from typing import Any
 
 import strawberry
+from strawberry.types import Info
 
 from app.core.config import get_settings
 from app.core.database import check_database
+from app.core.exceptions import AppError, NotFoundError
+from app.graphql.context import GraphQLContext
+from app.graphql.types import DocumentConnection, DocumentStatusType, DocumentType
+from app.models.document import DocumentStatus
+from app.models.user import User
+from app.services import documents as document_service
+from graphql import GraphQLError
 
 logger = logging.getLogger("app.graphql")
 
@@ -36,6 +46,30 @@ class SystemHealth:
     status: str
     version: str
     checks: list[DependencyHealth]
+
+
+def _require_user(info: Info[GraphQLContext, Any]) -> User:
+    user = info.context.get("user")
+    if user is None:
+        raise GraphQLError(
+            "Authentication is required.",
+            extensions={"code": "unauthorized"},
+        )
+    return user
+
+
+def _parse_document_id(value: strawberry.ID) -> uuid.UUID:
+    try:
+        return uuid.UUID(str(value))
+    except ValueError as exc:
+        raise GraphQLError(
+            "Document id is invalid.",
+            extensions={"code": "bad_request"},
+        ) from exc
+
+
+def _not_found(exc: NotFoundError) -> GraphQLError:
+    return GraphQLError(exc.message, extensions={"code": exc.code})
 
 
 @strawberry.type
@@ -71,5 +105,92 @@ class Query:
             checks=checks,
         )
 
+    @strawberry.field(description="Paginated, searchable list of the caller's documents.")
+    async def documents(
+        self,
+        info: Info[GraphQLContext, Any],
+        page: int = 1,
+        page_size: int = 20,
+        search: str | None = None,
+        status: DocumentStatusType | None = None,
+    ) -> DocumentConnection:
+        user = _require_user(info)
+        page = max(1, page)
+        page_size = min(max(1, page_size), document_service.MAX_PAGE_SIZE)
+        model_status = DocumentStatus(status.value) if status is not None else None
 
-schema = strawberry.Schema(query=Query)
+        items, total, pages = await document_service.list_documents(
+            info.context["db"],
+            owner_id=user.id,
+            page=page,
+            page_size=page_size,
+            search=search,
+            status=model_status,
+        )
+        return DocumentConnection(
+            items=[DocumentType.from_model(item) for item in items],
+            total=total,
+            page=page,
+            page_size=page_size,
+            pages=pages,
+            has_next=page < pages,
+        )
+
+    @strawberry.field(description="A single document owned by the caller.")
+    async def document(
+        self,
+        info: Info[GraphQLContext, Any],
+        document_id: strawberry.ID,
+    ) -> DocumentType:
+        user = _require_user(info)
+        try:
+            document = await document_service.get_document(
+                info.context["db"],
+                owner_id=user.id,
+                document_id=_parse_document_id(document_id),
+            )
+        except AppError as exc:
+            raise GraphQLError(exc.message, extensions={"code": exc.code}) from exc
+        return DocumentType.from_model(document)
+
+
+@strawberry.type
+class Mutation:
+    @strawberry.mutation(description="Rename a document's display name.")
+    async def rename_document(
+        self,
+        info: Info[GraphQLContext, Any],
+        document_id: strawberry.ID,
+        filename: str,
+    ) -> DocumentType:
+        user = _require_user(info)
+        try:
+            document = await document_service.rename_document(
+                info.context["db"],
+                owner_id=user.id,
+                document_id=_parse_document_id(document_id),
+                filename=filename,
+            )
+        except NotFoundError as exc:
+            raise _not_found(exc) from exc
+        return DocumentType.from_model(document)
+
+    @strawberry.mutation(description="Delete a document, its chunks and stored file.")
+    async def delete_document(
+        self,
+        info: Info[GraphQLContext, Any],
+        document_id: strawberry.ID,
+    ) -> bool:
+        user = _require_user(info)
+        try:
+            await document_service.delete_document(
+                info.context["db"],
+                owner_id=user.id,
+                document_id=_parse_document_id(document_id),
+            )
+        except NotFoundError as exc:
+            raise _not_found(exc) from exc
+        return True
+
+
+schema = strawberry.Schema(query=Query, mutation=Mutation)
