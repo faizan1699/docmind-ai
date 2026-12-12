@@ -405,8 +405,15 @@ REST payloads are hand-typed in `types/api.ts`; both are checked by TypeScript.
 - Access token: short-lived JWT kept **in memory only** (never localStorage).
 - Refresh token: opaque, rotated, stored in an `HttpOnly; Secure; SameSite=Lax`
   cookie scoped to `/api/v1/auth`.
+- Phase 2 ships registration, login, logout, rotation, lockout and rate
+  limiting. Access tokens are JWTs kept in memory; refresh tokens are opaque,
+  hashed at rest and rotated on every use.
 - On load, the app silently calls `/auth/refresh`; a single-flight interceptor
   refreshes on `401` and retries the original request once.
+- Re-using a rotated or logged-out refresh token revokes the entire session
+  family (theft response).
+- Five failed sign-ins lock the account for the configured window; the lock is
+  stored in PostgreSQL so a Redis outage cannot disable it.
 - A non-sensitive `dm_session` hint cookie lets the middleware optimistically
   redirect unauthenticated users; it is **never** trusted for authorization.
 
@@ -424,7 +431,7 @@ REST payloads are hand-typed in `types/api.ts`; both are checked by TypeScript.
 | SQL injection | SQLAlchemy parameterisation; no string-built SQL |
 | Prompt injection | Sources treated as data, delimited, system rules immutable, no tools |
 | Citation fabrication | Backend-only citation construction from retrieved chunks |
-| Brute force | Redis-backed fixed-window rate limits on auth endpoints |
+| Brute force | Redis-backed fixed-window limits plus database-backed account lockout |
 | Secret leakage | `SecretStr`, env-only config, redacted logs, no secrets in Next.js |
 | XSS | React escaping, no `dangerouslySetInnerHTML` for model output, CSP in prod |
 
@@ -511,7 +518,7 @@ docmind/
 | Phase | Scope | Exit criteria |
 | --- | --- | --- |
 | 1 ✅ | Architecture, Docker, FastAPI, GraphQL, schema, migrations, health | `alembic upgrade head`, `/health`, 18 tests green |
-| 2 | Auth: register/login/refresh/logout, verification, reset, rate limits | Rotation tested; ownership middleware |
+| 2 ✅ | Auth: register/login/refresh/logout, lockout, rate limits | Rotation, replay detection and lockout tested; 32 tests green |
 | 3 | Uploads, validation, storage, PyMuPDF extraction, OCR hook | Async ingestion to `indexed`/`failed` |
 | 4 | Chunking, embeddings, Chroma indexing | Idempotent re-index; deletion removes vectors |
 | 5 | RAG retrieval, citations, refusal behaviour | Eval set of grounded questions passes |

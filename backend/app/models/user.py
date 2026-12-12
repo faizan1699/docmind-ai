@@ -12,6 +12,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     String,
     UniqueConstraint,
     false,
@@ -57,6 +58,10 @@ class User(UUIDMixin, TimestampMixin, Base):
         Boolean, default=True, server_default=true(), nullable=False
     )
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failed_login_attempts: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     documents: Mapped[list[Document]] = relationship(
         back_populates="owner", cascade="all, delete-orphan", passive_deletes=True

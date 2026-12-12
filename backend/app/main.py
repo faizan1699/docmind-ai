@@ -14,6 +14,7 @@ from app.api.v1.router import api_router
 from app.core.config import get_settings
 from app.core.database import dispose_engine
 from app.core.logging import configure_logging
+from app.core.rate_limit import close_rate_limiter
 from app.graphql.router import graphql_router
 from app.middleware.error_handler import register_exception_handlers
 from app.middleware.request_logging import RequestContextMiddleware
@@ -34,6 +35,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        await close_rate_limiter()
         await dispose_engine()
         logger.info("Shutdown complete")
 
@@ -58,6 +60,12 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
         openapi_tags=[
             {"name": "system", "description": "Liveness and readiness probes."},
+            {
+                "name": "auth",
+                "description": (
+                    "Registration, sign-in, refresh-token rotation and session revocation."
+                ),
+            },
         ],
     )
 

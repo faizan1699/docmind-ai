@@ -37,6 +37,16 @@ class UnauthorizedError(AppError):
     default_message = "Authentication is required."
 
 
+class InvalidTokenError(UnauthorizedError):
+    code = "invalid_token"
+    default_message = "The session token is missing, invalid or expired."
+
+
+class InvalidCredentialsError(UnauthorizedError):
+    code = "invalid_credentials"
+    default_message = "Email or password is incorrect."
+
+
 class ForbiddenError(AppError):
     status_code = 403
     code = "forbidden"
@@ -71,6 +81,11 @@ class RateLimitError(AppError):
     status_code = 429
     code = "rate_limited"
     default_message = "Too many requests. Please try again later."
+
+
+class AccountLockedError(RateLimitError):
+    code = "account_locked"
+    default_message = "Too many failed sign-in attempts. Try again later."
 
 
 class ServiceUnavailableError(AppError):
