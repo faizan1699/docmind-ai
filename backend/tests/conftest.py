@@ -21,6 +21,10 @@ os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
 os.environ["SECRET_KEY"] = "test-secret-key-with-at-least-32-characters"
 os.environ["RATE_LIMIT_ENABLED"] = "false"
 os.environ["INGESTION_EAGER"] = "true"
+os.environ["EMBEDDING_PROVIDER"] = "deterministic"
+os.environ["EMBEDDING_DIMENSIONS"] = "256"
+os.environ["EMBEDDING_BATCH_SIZE"] = "2"
+os.environ["VECTOR_STORE_BACKEND"] = "memory"
 
 _TEST_STORAGE = tempfile.mkdtemp(prefix="docmind-test-storage-")
 os.environ["STORAGE_DIR"] = _TEST_STORAGE
@@ -36,6 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import AsyncSessionLocal, dispose_engine, engine
 from app.main import app
 from app.models import AuthToken, Base, Document, DocumentChunk, RefreshToken, User
+from app.services.vector_store import clear_memory_vectors
 
 
 @pytest_asyncio.fixture(scope="session", autouse=True)
@@ -59,6 +64,7 @@ async def _clean_tables() -> AsyncIterator[None]:
         await session.execute(delete(AuthToken))
         await session.execute(delete(User))
         await session.commit()
+    clear_memory_vectors()
 
 
 @pytest_asyncio.fixture

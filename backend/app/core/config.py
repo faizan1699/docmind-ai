@@ -19,7 +19,8 @@ REPO_ROOT = BACKEND_DIR.parent
 
 Environment = Literal["local", "test", "staging", "production"]
 LLMProvider = Literal["openai", "azure_openai", "ollama"]
-EmbeddingProvider = Literal["openai", "sentence_transformers"]
+EmbeddingProvider = Literal["openai", "sentence_transformers", "deterministic"]
+VectorStoreBackend = Literal["chroma", "memory"]
 
 _DEFAULT_SECRET = "change-me-in-production-please-generate-a-long-random-value"
 
@@ -81,6 +82,7 @@ class Settings(BaseSettings):
     ingestion_eager: bool = False
 
     # -- Vector store -------------------------------------------------------
+    vector_store_backend: VectorStoreBackend = "chroma"
     chroma_host: str = "localhost"
     chroma_port: int = 8001
     chroma_ssl: bool = False
@@ -97,6 +99,8 @@ class Settings(BaseSettings):
     embedding_provider: EmbeddingProvider = "openai"
     embedding_model: str = "text-embedding-3-small"
     embedding_dimensions: int = 1536
+    embedding_batch_size: int = 64
+    embedding_timeout_seconds: int = 30
 
     # -- RAG ----------------------------------------------------------------
     chunk_size: int = 900
@@ -137,6 +141,14 @@ class Settings(BaseSettings):
             raise ValueError("CHUNK_OVERLAP must be smaller than CHUNK_SIZE")
         if not 0.0 <= self.retrieval_min_score <= 1.0:
             raise ValueError("RETRIEVAL_MIN_SCORE must be between 0.0 and 1.0")
+        if self.embedding_dimensions <= 0:
+            raise ValueError("EMBEDDING_DIMENSIONS must be positive")
+        if self.embedding_batch_size <= 0:
+            raise ValueError("EMBEDDING_BATCH_SIZE must be positive")
+        if not self.vector_collection_name.replace("_", "").isalnum():
+            raise ValueError("VECTOR_COLLECTION_PREFIX must be alphanumeric or underscores")
+        if len(self.vector_collection_name) > 63:
+            raise ValueError("VECTOR_COLLECTION_PREFIX is too long for a collection name")
         return self
 
     @property
@@ -150,6 +162,10 @@ class Settings(BaseSettings):
     @property
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024
+
+    @property
+    def vector_collection_name(self) -> str:
+        return f"{self.vector_collection_prefix}_chunks"
 
 
 @lru_cache(maxsize=1)

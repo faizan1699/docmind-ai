@@ -7,9 +7,9 @@ ask questions in natural language, and get answers grounded in the actual pages
 of your documents — with clickable citations, summaries, comparisons, search and
 study tools. Built as a multi-tenant SaaS with strict ownership isolation.
 
-> **Project status — Phase 3 complete.** Backend foundation, secure
-> authentication and PDF upload/ingestion are in place. RAG, search and the
-> Next.js UI land in subsequent phases (see [Roadmap](#roadmap)).
+> **Project status — Phase 4 complete.** Backend foundation, secure
+> authentication, PDF ingestion and vector indexing are in place. Hybrid search,
+> RAG chat and the Next.js UI land in subsequent phases (see [Roadmap](#roadmap)).
 
 ---
 
@@ -47,7 +47,11 @@ study tools. Built as a multi-tenant SaaS with strict ownership isolation.
 - Celery ingestion with PyMuPDF page extraction, page-aware overlapping chunks
   and idempotent re-processing.
 - Ownership-scoped document library via GraphQL: pagination, search and status
-  filters, rename and delete (file + chunks).
+  filters, rename and delete (file + chunks + vectors).
+- Provider-based embeddings (OpenAI, optional sentence-transformers, deterministic
+  offline provider) with batched generation and dimension validation.
+- ChromaDB indexing with tenant-filtered metadata, idempotent re-indexing and
+  vector cleanup on delete; a memory backend keeps tests and offline dev fast.
 - Typed, validated configuration with production fail-fast checks.
 - Async SQLAlchemy 2 + Alembic schema for users, documents, chunks,
   collections, conversations, messages and token tables.
@@ -56,7 +60,7 @@ study tools. Built as a multi-tenant SaaS with strict ownership isolation.
 - Liveness and readiness endpoints with database latency.
 - Docker Compose stack: PostgreSQL, Redis, ChromaDB, API, Celery worker.
 - Pytest suite (health, error handling, security primitives, authentication,
-  uploads, ingestion and document ownership).
+  uploads, ingestion, ownership, embeddings and vector cleanup).
 
 **Delivered in later phases**
 
@@ -195,8 +199,10 @@ curl http://localhost:8000/api/v1/health
 ```
 
 Redis and Celery are only needed when ingestion runs in the background. For a
-local run without Docker, set `INGESTION_EAGER=true` to process PDFs inline;
-ChromaDB and embeddings arrive in Phase 4.
+local run without Docker, set `INGESTION_EAGER=true` to process PDFs inline and
+`EMBEDDING_PROVIDER=deterministic` with `VECTOR_STORE_BACKEND=memory` to index
+without an API key or ChromaDB. Production uses Chroma and a real embedding
+provider.
 
 ### Useful commands
 
@@ -231,8 +237,10 @@ derived or has a working default in `app/core/config.py`.
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | Docker | Initialise the Compose database. |
 | `REDIS_URL` | optional | Celery broker and rate-limit counters. |
 | `CHROMA_HOST` / `CHROMA_PORT` | optional | Local default `localhost:8001`; Compose overrides to `chroma:8000`. |
+| `VECTOR_STORE_BACKEND` | optional | `chroma` (default) or `memory`; memory is for tests/offline dev only. |
+| `EMBEDDING_PROVIDER` | optional | `openai` (default), `sentence_transformers`, or `deterministic` for offline dev/tests. |
 | `CORS_ORIGINS` | optional | Comma-separated browser origins; defaults to the Next.js dev server. |
-| `OPENAI_API_KEY` | Phase 5+ | Server-side only; never exposed to the frontend. |
+| `OPENAI_API_KEY` | Phase 4+ | Server-side only; required for OpenAI embeddings and later chat. Never exposed to the frontend. |
 
 Tuning knobs — chunk size/overlap, `RETRIEVAL_TOP_K`, similarity threshold,
 context/history budgets, token TTLs, DB pool sizes, upload limits, provider and
@@ -343,7 +351,7 @@ Errors:
 
 ```bash
 cd backend
-pytest                                  # 46 tests, SQLite in-memory
+pytest                                  # 53 tests, SQLite + in-memory vectors
 pytest --cov=app --cov-report=term-missing
 ruff check app tests
 black --check app tests migrations
@@ -391,8 +399,8 @@ public issue.
 | 1 | Architecture, Docker, schema, migrations, health | ✅ |
 | 2 | Auth, users, refresh rotation, lockout, rate limits | ✅ |
 | 3 | Uploads, PDF extraction, chunking, async ingestion | ✅ |
-| 4 | Embeddings, Chroma indexing, vector cleanup | Next |
-| 5 | RAG retrieval, citations, search | Planned |
+| 4 | Embeddings, Chroma indexing, vector cleanup | ✅ |
+| 5 | Hybrid retrieval, search API, citation-ready results | Next |
 | 6 | Streaming chat, conversation persistence | Planned |
 | 7 | Summaries, comparison, extraction, study tools | Planned |
 | 8 | Next.js dashboard, library, chat UI | Planned |

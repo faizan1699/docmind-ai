@@ -1,6 +1,6 @@
 # DocMind AI — System Architecture
 
-> Status: **Phase 1 complete** (foundation, schema, migrations, health checks).
+> Status: **Phase 4 complete** (uploads, ingestion, embeddings, Chroma indexing).
 > This document is the single source of truth for architectural decisions and
 > is updated at the end of every phase.
 
@@ -285,15 +285,30 @@ flowchart TD
    because recall matters more than tidiness.
 6. Chunk with overlapping character windows (default 900/150) that **never span
    pages**, guaranteeing exact page citations.
-7. Phase 4 will generate embeddings through a provider interface and write
-   vectors with `{owner_id, document_id, page, chunk_index, filename}` metadata.
-8. Update `documents.status` and `indexed_at`. Failures set `failed` with a safe
-   `error_message` (no stack traces, no paths) and a machine-readable code.
+7. Generate embeddings in configured batches through a provider interface
+   (`openai`, optional `sentence_transformers`, or deterministic for offline
+   development/tests). The provider's dimensions are validated before storage.
+8. Delete any previous vectors for the document, then upsert new ones into the
+   `docmind_chunks` collection with owner/document/page/chunk metadata. The
+   deterministic IDs (`<document_id>:<chunk_index>`) make retries replace rows
+   instead of duplicating them.
+9. Persist chunks with their `vector_id`, set `vector_collection`, and update
+   `documents.status` and `indexed_at`. Failures set `failed` with a safe
+   `error_message` (no stack traces, no paths) and a machine-readable code
+   (`embedding_failed`, `vector_index_failed`, `no_extractable_text`, …).
 
 Statuses: `uploaded → queued → processing → indexed` with `failed` reachable
-from any processing state. Re-processing is idempotent: existing chunks are
-deleted before insertion. Celery runs ingestion in production; `INGESTION_EAGER`
-runs it inline for local development and tests.
+from any processing state. `indexed` now means both chunks and vectors are
+persisted. Re-processing is idempotent in PostgreSQL (chunks deleted before
+insertion) and in Chroma (vectors deleted by `owner_id` + `document_id` before
+upsert). Celery runs ingestion in production; `INGESTION_EAGER` runs it inline
+for local development and tests.
+
+Deletion removes vectors first, then database rows and the stored file. If the
+vector backend is unavailable, deletion fails with a retryable error rather
+than leaving retrievable content behind a deleted database row. The memory
+backend implements the same tenant filters and is used only for tests/offline
+development.
 
 ### 5.2 Retrieval and grounding
 
@@ -464,8 +479,10 @@ small set needs to be provided:
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | Docker Compose database initialisation. |
 | `REDIS_URL` | Optional; defaults to `redis://localhost:6379/0`. |
 | `CHROMA_HOST` / `CHROMA_PORT` | Optional; defaults to `localhost:8001`. |
+| `VECTOR_STORE_BACKEND` | Optional; `chroma` (default) or `memory` for tests/offline dev. |
+| `EMBEDDING_PROVIDER` | Optional; `openai` (default), `sentence_transformers`, or `deterministic`. |
 | `CORS_ORIGINS` | Optional; comma-separated, defaults to the Next.js dev server. |
-| `OPENAI_API_KEY` | Phase 5+; server-side only. |
+| `OPENAI_API_KEY` | Phase 4+; required for OpenAI embeddings and later chat, server-side only. |
 
 Everything else — chunk size/overlap, top-k, similarity threshold, context and
 history budgets, token TTLs, pool sizes, upload limits, provider/model names,
@@ -517,9 +534,9 @@ docmind/
 | 1 ✅ | Architecture, Docker, FastAPI, GraphQL, schema, migrations, health | `alembic upgrade head`, `/health`, 18 tests green |
 | 2 ✅ | Auth: register/login/refresh/logout, lockout, rate limits | Rotation, replay detection and lockout tested; 32 tests green |
 | 3 ✅ | Uploads, PDF extraction, page-aware chunking, async ingestion | Eager and Celery paths tested; 46 tests green |
-| 4 | Embeddings, Chroma indexing, vector cleanup | Idempotent re-index; deletion removes vectors |
-| 5 | RAG retrieval, citations, refusal behaviour | Eval set of grounded questions passes |
-| 6 | Chat CRUD, SSE streaming, stop/regenerate | Cancellation and persistence correct |
+| 4 ✅ | Embeddings, Chroma indexing, vector cleanup | Idempotent re-index; deletion removes vectors; 53 tests green |
+| 5 | Hybrid search, retrieval API, citation-ready results | Owner-scoped search with filters and tests |
+| 6 | RAG chat: CRUD, SSE streaming, citations, refusal | Cancellation, persistence and grounded-answer eval pass |
 | 7 | Summaries, comparison, extraction, flashcards, quiz | Structured outputs with citations |
 | 8 | Next.js UI: landing, dashboard, library, chat | End-to-end flow in browser |
 | 9 | PDF viewer, citation navigation, highlights | Click citation → exact page |
