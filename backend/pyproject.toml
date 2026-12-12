@@ -1,0 +1,48 @@
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+filterwarnings = [
+    "error::DeprecationWarning:app.*",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["app", "tests"]
+extend-exclude = ["migrations/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "C4", "SIM", "RUF", "S", "ARG"]
+ignore = [
+    "S101",  # asserts are expected in tests and invariants
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S105", "S106", "ARG001", "ARG002"]
+"app/core/config.py" = ["S105"]  # placeholder default is rejected in production
+"app/core/security.py" = ["S105"]  # dummy hash for timing equalisation
+"migrations/*" = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]
+
+[tool.black]
+line-length = 100
+target-version = ["py312"]
+
+[tool.mypy]
+python_version = "3.12"
+warn_unused_ignores = true
+warn_redundant_casts = true
+disallow_untyped_defs = true
+ignore_missing_imports = true
+exclude = ["migrations/", "tests/"]
+
+[tool.coverage.run]
+source = ["app"]
+omit = ["app/workers/*", "app/main.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
