@@ -2,16 +2,29 @@
 
 The environment is configured *before* importing the application so settings
 and the engine bind to the in-memory SQLite database used by tests.
+
+Imports after the environment block are intentional; E402 is therefore ignored
+for this file only.
 """
+
+# ruff: noqa: E402
 
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
+import tempfile
 
 os.environ["ENVIRONMENT"] = "test"
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
 os.environ["SECRET_KEY"] = "test-secret-key-with-at-least-32-characters"
 os.environ["RATE_LIMIT_ENABLED"] = "false"
+os.environ["INGESTION_EAGER"] = "true"
+
+_TEST_STORAGE = tempfile.mkdtemp(prefix="docmind-test-storage-")
+os.environ["STORAGE_DIR"] = _TEST_STORAGE
+atexit.register(shutil.rmtree, _TEST_STORAGE, ignore_errors=True)
 
 from collections.abc import AsyncIterator
 
@@ -22,7 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import AsyncSessionLocal, dispose_engine, engine
 from app.main import app
-from app.models import AuthToken, Base, RefreshToken, User
+from app.models import AuthToken, Base, Document, DocumentChunk, RefreshToken, User
 
 
 @pytest_asyncio.fixture(scope="session", autouse=True)
@@ -36,10 +49,12 @@ async def _database() -> AsyncIterator[None]:
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def _clean_auth_tables() -> AsyncIterator[None]:
-    """Keep tests independent: remove auth rows created by each test."""
+async def _clean_tables() -> AsyncIterator[None]:
+    """Keep tests independent: remove rows created by each test."""
     yield
     async with AsyncSessionLocal() as session:
+        await session.execute(delete(DocumentChunk))
+        await session.execute(delete(Document))
         await session.execute(delete(RefreshToken))
         await session.execute(delete(AuthToken))
         await session.execute(delete(User))

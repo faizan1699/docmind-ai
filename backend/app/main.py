@@ -66,6 +66,10 @@ def create_app() -> FastAPI:
                     "Registration, sign-in, refresh-token rotation and session revocation."
                 ),
             },
+            {
+                "name": "documents",
+                "description": "PDF upload and ingestion status polling.",
+            },
         ],
     )
 

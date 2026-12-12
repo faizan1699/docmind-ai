@@ -75,6 +75,11 @@ class Settings(BaseSettings):
     allowed_upload_types: Annotated[list[str], NoDecode] = ["application/pdf"]
     max_pages_per_document: int = 2000
 
+    # -- Ingestion ----------------------------------------------------------
+    # When true, PDF extraction runs inline instead of through Celery. Useful
+    # for local development and the test suite where no broker is available.
+    ingestion_eager: bool = False
+
     # -- Vector store -------------------------------------------------------
     chroma_host: str = "localhost"
     chroma_port: int = 8001
