@@ -15,9 +15,8 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
-    false,
     func,
-    true,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -52,10 +51,10 @@ class User(UUIDMixin, TimestampMixin, Base):
         nullable=False,
     )
     is_verified: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default=false(), nullable=False
+        Boolean, default=False, server_default=text("false"), nullable=False
     )
     is_active: Mapped[bool] = mapped_column(
-        Boolean, default=True, server_default=true(), nullable=False
+        Boolean, default=True, server_default=text("true"), nullable=False
     )
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     failed_login_attempts: Mapped[int] = mapped_column(

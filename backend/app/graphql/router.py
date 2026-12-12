@@ -8,6 +8,7 @@ from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from strawberry.fastapi import GraphQLRouter
 
+from app.api.deps import resolve_optional_user
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.graphql.context import GraphQLContext
@@ -18,7 +19,8 @@ async def get_context(
     request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    context: GraphQLContext = {"request": request, "db": db}
+    user = await resolve_optional_user(request, db)
+    context: GraphQLContext = {"request": request, "db": db, "user": user}
     return cast(dict[str, Any], context)
 
 
