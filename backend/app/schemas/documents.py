@@ -35,3 +35,18 @@ class DocumentStatusResponse(BaseModel):
     page_count: int | None
     error_message: str | None
     indexed_at: datetime | None
+
+
+class DocumentPageChunk(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    chunk_index: int
+    page_number: int
+    content: str
+
+
+class DocumentPageResponse(BaseModel):
+    document_id: uuid.UUID
+    page_number: int
+    page_count: int | None
+    chunks: list[DocumentPageChunk]

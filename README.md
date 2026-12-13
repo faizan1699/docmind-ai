@@ -7,9 +7,10 @@ ask questions in natural language, and get answers grounded in the actual pages
 of your documents — with clickable citations, summaries, comparisons, search and
 study tools. Built as a multi-tenant SaaS with strict ownership isolation.
 
-> **Project status — Phase 7 complete.** The backend is feature-complete:
-> authentication, ingestion, vector indexing, hybrid search, grounded RAG chat,
-> collections and grounded AI tools. The Next.js UI lands in the next phase (see
+> **Project status - Phase 9 complete.** The product ships a FastAPI backend
+> and a separate Next.js 16 app: landing, auth, dashboard, document library,
+> PDF viewer with citation navigation, grounded streaming chat, collections,
+> AI tools and settings. Phase 10 hardening and Phase 11 deployment remain (see
 > [Roadmap](#roadmap)).
 
 ---
@@ -72,6 +73,13 @@ study tools. Built as a multi-tenant SaaS with strict ownership isolation.
   validated page citations.
 - AI tools accept hosted-provider JSON or fall back to a deterministic
   extraction engine when a provider is unavailable.
+- Next.js 16 frontend: marketing landing page, auth flows, responsive app shell,
+  dashboard, searchable library with upload/rename/delete, document viewer,
+  streaming chat workspace, collection management and AI tool workspaces.
+- PDF viewer streams the original file as an authenticated blob, jumps to the
+  cited page and highlights the cited excerpt in the indexed page text.
+- In-memory access tokens, single-flight refresh, same-origin API proxy and
+  TanStack Query caching with automatic polling during ingestion.
 - Typed, validated configuration with production fail-fast checks.
 - Async SQLAlchemy 2 + Alembic schema for users, documents, chunks,
   collections, conversations, messages and token tables.
@@ -88,8 +96,7 @@ study tools. Built as a multi-tenant SaaS with strict ownership isolation.
 - Email verification and password-reset flows.
 - Optional OCR for scanned PDFs and richer metadata extraction.
 - Cross-encoder reranking and streaming-history summarisation.
-- Next.js SaaS UI: landing page, dashboard, library, three-column chat
-  workspace, PDF viewer and analytics.
+- Analytics dashboards and usage insight.
 
 ---
 
@@ -97,7 +104,7 @@ study tools. Built as a multi-tenant SaaS with strict ownership isolation.
 
 ```mermaid
 flowchart LR
-    U[Browser] --> FE[Next.js 15]
+    U[Browser] --> FE[Next.js 16]
     FE -->|/api rewrite| API[FastAPI]
     API --> PG[(PostgreSQL)]
     API --> RD[(Redis)]
@@ -113,6 +120,11 @@ Deep dive: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — layering, ER
 diagram, RAG design, prompt-injection defences, auth/session model and ADRs.
 
 ### Repository layout
+
+The backend tree below is paired with `frontend/` (Next.js 16 App Router):
+landing and auth routes, a protected app shell, dashboard, library, document
+viewer, chat, collections, AI tools and settings, plus shared API/GraphQL/SSE
+clients.
 
 ```
 docmind/
@@ -146,7 +158,7 @@ docmind/
 | Data | PostgreSQL 16, Redis 7, ChromaDB 1.5 |
 | AI | Configurable LLM and embedding providers (OpenAI default), modular RAG |
 | Background jobs | Celery + Redis |
-| Frontend | Next.js 15 (App Router), TypeScript, Tailwind CSS, shadcn/ui, TanStack Query, Zustand, React Hook Form, Zod, Recharts, Lucide |
+| Frontend | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4, TanStack Query, Zustand, React Markdown, Lucide |
 | Infrastructure | Docker, Docker Compose, Nginx (Phase 11), GitHub Actions |
 
 ---
@@ -175,6 +187,7 @@ docker compose exec backend alembic upgrade head
 
 | Service | URL |
 | --- | --- |
+| Web app | http://localhost:3000 |
 | API | http://localhost:8000 |
 | GraphQL / GraphiQL | http://localhost:8000/graphql |
 | Swagger UI | http://localhost:8000/docs |
@@ -221,6 +234,21 @@ local run without Docker, set `INGESTION_EAGER=true` to process PDFs inline and
 without an API key or ChromaDB. Production uses Chroma and a real embedding
 provider.
 
+### Option C - frontend locally
+
+The Next.js app proxies `/api/*` and `/graphql` to FastAPI, so the browser only
+talks to one origin and refresh cookies stay first-party.
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:3000. By default the proxy targets
+`http://localhost:8000`; set `API_INTERNAL_URL` to another origin when needed.
+Production uses `npm run build` followed by `npm start`.
+
 ### Useful commands
 
 ```bash
@@ -236,6 +264,11 @@ uvicorn app.main:app --reload
 
 # Run the worker
 celery -A app.workers.celery_app worker --loglevel=INFO
+
+# Frontend (from frontend/)
+npm run dev
+npm run build
+npm run typecheck
 ```
 
 ---
@@ -262,6 +295,7 @@ derived or has a working default in `app/core/config.py`.
 | `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_DEPLOYMENT` | Azure chat | Required when `LLM_PROVIDER=azure_openai`. |
 | `OLLAMA_BASE_URL` | Ollama chat | Defaults to `http://localhost:11434`. |
 | `CORS_ORIGINS` | optional | Comma-separated browser origins; defaults to the Next.js dev server. |
+| `API_INTERNAL_URL` | frontend | Server-side proxy target for `/api/*` and `/graphql`; defaults to `http://localhost:8000`. |
 
 Tuning knobs — chunk size/overlap, `RETRIEVAL_TOP_K`, similarity threshold,
 context/history budgets, token TTLs, DB pool sizes, upload limits, provider and
@@ -339,6 +373,8 @@ curl -X POST http://localhost:8000/graphql \
 | `GET` | `/api/v1/auth/me` | ✅ 2 | Current user profile |
 | `POST` | `/api/v1/documents/upload` | ✅ 3 | Multipart PDF upload |
 | `GET` | `/api/v1/documents/{id}/status` | ✅ 3 | Ingestion polling |
+| `GET` | `/api/v1/documents/{id}/file` | Phase 9 | Owner-scoped inline PDF stream |
+| `GET` | `/api/v1/documents/{id}/pages/{page}` | Phase 9 | Page chunks for citation highlight |
 | `POST` | `/api/v1/chat/conversations/{id}/messages` | ✅ 6 | Ask; SSE token stream |
 
 Example readiness response:
@@ -374,11 +410,19 @@ Errors:
 
 ```bash
 cd backend
-pytest                                  # 89 tests, SQLite + in-memory vectors
+pytest                                  # 90 tests, SQLite + in-memory vectors
 pytest --cov=app --cov-report=term-missing
 ruff check app tests
 black --check app tests migrations
 mypy app
+```
+
+Frontend checks:
+
+```bash
+cd frontend
+npm run typecheck
+npm run build
 ```
 
 The suite configures `ENVIRONMENT=test` and an in-memory database before the app
@@ -426,9 +470,9 @@ public issue.
 | 5 | Hybrid retrieval, search API, citation-ready results | ✅ |
 | 6 | RAG chat, streaming, conversation persistence | ✅ |
 | 7 | Summaries, comparison, extraction, study tools | ✅ |
-| 8 | Next.js dashboard, library, chat UI | Next |
-| 9 | PDF viewer and citation navigation | Planned |
-| 10 | Hardening, performance, expanded tests | Planned |
+| 8 | Next.js dashboard, library, chat UI | Complete |
+| 9 | PDF viewer and citation navigation | Complete |
+| 10 | Hardening, performance, expanded tests | Next |
 | 11 | Nginx, CI/CD, deployment guide, screenshots | Planned |
 
 ---

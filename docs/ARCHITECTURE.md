@@ -1,9 +1,9 @@
 # DocMind AI — System Architecture
 
-> Status: **Phase 7 complete** (uploads, ingestion, embeddings, Chroma indexing,
-> hybrid search, grounded streaming chat, collections, AI tools). This document
-> is the single source of truth for architectural decisions and is updated at
-> the end of every phase.
+> Status: **Phase 9 complete** (uploads, ingestion, embeddings, Chroma indexing,
+> hybrid search, grounded streaming chat, collections, AI tools, Next.js UI and
+> PDF citation navigation). This document is the single source of truth for
+> architectural decisions and is updated at the end of every phase.
 
 ---
 
@@ -34,7 +34,7 @@
 ```mermaid
 flowchart LR
     U[Browser] -->|HTTPS| N[Nginx / Next.js edge]
-    N -->|/ , /app| FE[Next.js 15 frontend]
+    N -->|/ , /app| FE[Next.js 16 frontend]
     N -->|/api/v1| API[FastAPI backend]
     FE -->|same-origin /api rewrite| API
 
@@ -54,7 +54,7 @@ flowchart LR
 
 | Component | Responsibility |
 | --- | --- |
-| Next.js 15 (App Router) | SaaS UI, marketing pages, auth forms, PDF viewer, same-origin API proxy |
+| Next.js 16 (App Router) | SaaS UI, marketing pages, auth forms, PDF viewer, same-origin API proxy |
 | FastAPI | REST API, auth, ownership enforcement, SSE streaming, orchestration |
 | PostgreSQL | Users, documents, chunks, collections, conversations, messages |
 | ChromaDB | Vector similarity search over chunk embeddings |
@@ -430,55 +430,80 @@ over name/description.
 ```
 frontend/src/
   app/
-    (marketing)/page.tsx              # landing
-    (auth)/login|register/page.tsx
-    (app)/layout.tsx                  # protected shell
+    page.tsx                          # marketing landing (server component)
+    (auth)/login/page.tsx
+    (auth)/register/page.tsx
+    (app)/layout.tsx                  # protected shell + navigation
     (app)/dashboard/page.tsx
     (app)/documents/page.tsx
-    (app)/documents/[id]/page.tsx     # PDF viewer + citations
-    (app)/chat/page.tsx
+    (app)/documents/[id]/page.tsx     # PDF viewer + cited-page highlight
+    (app)/chat/page.tsx               # conversation index / new chat
     (app)/chat/[conversationId]/page.tsx
     (app)/collections/page.tsx
+    (app)/tools/page.tsx
     (app)/settings/page.tsx
-    api/[...path]/route.ts            # optional BFF proxy (prod alternative)
-  components/ui/                      # shadcn/ui primitives
-  components/layout|dashboard|documents|chat|analytics/
-  features/                           # feature-scoped hooks + components
-  lib/api-client.ts                   # REST fetch wrapper, auth refresh, SSE parser
-  lib/graphql-client.ts               # typed GraphQL transport (graphql-request)
-  lib/generated/graphql.ts            # GraphQL Code Generator output
-  store/auth-store.ts                 # Zustand: user, access token, status
-  types/api.ts                        # shared transport types
+  components/
+    ui.tsx                            # buttons, cards, inputs, modal, badges
+    providers.tsx                     # TanStack Query + session bootstrap
+    protected-shell.tsx               # sidebar, mobile nav, auth gate
+    auth-shell.tsx
+    chat/chat-workspace.tsx           # streaming chat + scoped document picker
+  lib/
+    api.ts                            # REST fetch, in-memory token, single-flight refresh
+    graphql.ts                        # typed GraphQL transport
+    auth.ts                           # login/register/logout/bootstrap
+    chat.ts                           # SSE parser and stream client
+    types.ts                          # hand-typed transport contracts
+    utils.ts
+  store/auth.ts                       # Zustand: user + status (no token persistence)
 ```
 
-**Rendering strategy**: marketing and auth pages are server components; the app
-shell is a client boundary because it holds auth state and TanStack Query cache.
-Server state lives in TanStack Query (caching, optimistic updates); ephemeral UI
-state lives in Zustand. Forms use React Hook Form + Zod schemas shared with the
-API client.
+**Rendering strategy**: the landing page is a server component; auth forms and
+the protected app shell are client boundaries because they own session state and
+the TanStack Query cache. Server state lives in TanStack Query; ephemeral UI
+state lives in Zustand. Forms use controlled React state and mirror backend
+validation with clear inline errors.
 
-**API access**: the browser calls same-origin `/api/*` and `/graphql`; 
-`next.config.ts` rewrites both to the FastAPI service (`API_INTERNAL_URL`).
-This keeps refresh cookies first-party and avoids CORS in the browser.
-GraphQL types are generated from the schema with GraphQL Code Generator, and
-REST payloads are hand-typed in `types/api.ts`; both are checked by TypeScript.
+**API access**: the browser calls same-origin `/api/*` and `/graphql`;
+`next.config.ts` rewrites both to FastAPI via `API_INTERNAL_URL` (default
+`http://localhost:8000`). This keeps refresh cookies first-party and removes
+browser CORS from the critical path. REST and GraphQL contracts are hand-typed
+in `lib/types.ts` and checked by `tsc --noEmit`; `next build` is part of the
+frontend quality gate.
 
 **Auth session**:
 
-- Access token: short-lived JWT kept **in memory only** (never localStorage).
+- Access token: short-lived JWT kept **in memory only** (never localStorage or
+  a readable cookie).
 - Refresh token: opaque, rotated, stored in an `HttpOnly; Secure; SameSite=Lax`
   cookie scoped to `/api/v1/auth`.
-- Phase 2 ships registration, login, logout, rotation, lockout and rate
-  limiting. Access tokens are JWTs kept in memory; refresh tokens are opaque,
-  hashed at rest and rotated on every use.
-- On load, the app silently calls `/auth/refresh`; a single-flight interceptor
-  refreshes on `401` and retries the original request once.
+- On load, `Providers` calls `/api/v1/auth/refresh`; a single-flight interceptor
+  refreshes on `401` and retries the original REST or GraphQL request once.
+- Failed refreshes emit a client-side `docmind:unauthorized` event that clears
+  the query cache and returns the user to sign-in. There is no non-HttpOnly
+  session hint cookie; the protected shell is a client boundary, not a
+  security control.
 - Re-using a rotated or logged-out refresh token revokes the entire session
   family (theft response).
 - Five failed sign-ins lock the account for the configured window; the lock is
   stored in PostgreSQL so a Redis outage cannot disable it.
-- A non-sensitive `dm_session` hint cookie lets the middleware optimistically
-  redirect unauthenticated users; it is **never** trusted for authorization.
+
+**Streaming chat**: `lib/chat.ts` reads the SSE response with a
+`ReadableStream` reader, buffers partial frames and dispatches `meta`, `token`,
+`citations`, `done` and `error` events. The workspace appends an optimistic user
+turn and an empty assistant turn, updates the assistant on each token, then
+refetches the persisted conversation so only server-validated messages remain.
+Abort stops the reader and refetches the user turn without keeping partial
+output.
+
+**PDF and citations**: the viewer requests `/documents/{id}/file` with the
+bearer token, converts the response to a blob URL and embeds it in an iframe at
+`#page=N`. Cited excerpts are highlighted in the indexed page text fetched from
+`/documents/{id}/pages/{page}`. Object URLs are revoked on unmount.
+
+**Deployment**: `frontend/Dockerfile` runs the dev server for the Compose stack;
+production uses `npm run build` + `npm start`. The web container proxies to
+`http://backend:8000` and never receives AI provider keys.
 
 ---
 
@@ -539,6 +564,7 @@ small set needs to be provided:
 | `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_DEPLOYMENT` | Required when `LLM_PROVIDER=azure_openai`. |
 | `OLLAMA_BASE_URL` | Optional for Ollama; defaults to `http://localhost:11434`. |
 | `CORS_ORIGINS` | Optional; comma-separated, defaults to the Next.js dev server. |
+| `API_INTERNAL_URL` | Frontend only; server-side proxy target, defaults to `http://localhost:8000`. |
 
 Everything else — chunk size/overlap, top-k, similarity threshold, context and
 history budgets, token TTLs, pool sizes, upload limits, provider/model names,
@@ -575,7 +601,7 @@ docmind/
 │   ├── pyproject.toml         # ruff, black, mypy, pytest, coverage
 │   ├── alembic.ini
 │   └── Dockerfile
-├── frontend/                  # Next.js 15 (Phase 8)
+├── frontend/                  # Next.js 16 UI (Phase 8/9 delivered)
 ├── docs/ARCHITECTURE.md
 ├── docker-compose.yml
 └── README.md
@@ -593,10 +619,10 @@ docmind/
 | 4 ✅ | Embeddings, Chroma indexing, vector cleanup | Idempotent re-index; deletion removes vectors; 53 tests green |
 | 5 ✅ | Hybrid search, retrieval API, citation-ready results | Owner-scoped, DB-revalidated search; 63 tests green |
 | 6 ✅ | RAG chat: CRUD, SSE streaming, citations, refusal | Streamed grounded answers, validated citations and refusals tested; 75 tests green |
-| 7 ✅ | Summaries, comparison, extraction, flashcards, quiz | Structured, citation-validated tool outputs; 89 tests green |
-| 8 | Next.js UI: landing, dashboard, library, chat | End-to-end flow in browser |
-| 9 | PDF viewer, citation navigation, highlights | Click citation → exact page |
-| 10 | Rate limiting hardening, tests, load/perf | Coverage threshold, security checklist |
+| 7 ✅ | Summaries, comparison, extraction, flashcards, quiz | Structured, citation-validated tool outputs; 90 tests green |
+| 8 | Next.js UI: landing, dashboard, library, chat | Complete: responsive app, streaming chat and library flows |
+| 9 | PDF viewer, citation navigation, highlights | Complete: authenticated PDF blob, #page jump and excerpt highlight |
+| 10 | Rate limiting hardening, tests, load/perf | Next: coverage threshold, security checklist |
 | 11 | Nginx, CI/CD, README, screenshots | Reproducible production deployment |
 
 ---

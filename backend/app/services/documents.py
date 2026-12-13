@@ -79,6 +79,23 @@ async def load_indexed_documents(
     return documents
 
 
+async def get_document_page(
+    db: AsyncSession,
+    *,
+    owner_id: uuid.UUID,
+    document_id: uuid.UUID,
+    page_number: int,
+) -> tuple[Document, list[DocumentChunk]]:
+    """Load one page's chunks for the owner-scoped viewer."""
+    if page_number < 1:
+        raise NotFoundError("Page not found.")
+    document = await get_document(db, owner_id=owner_id, document_id=document_id)
+    if document.page_count is not None and page_number > document.page_count:
+        raise NotFoundError("Page not found.")
+    chunks = await DocumentRepository(db).list_page_chunks(document.id, page_number)
+    return document, chunks
+
+
 async def rename_document(
     db: AsyncSession,
     *,

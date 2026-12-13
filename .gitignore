@@ -44,6 +44,8 @@ coverage.xml
 # Node / frontend
 # ---------------------------------------------------------------------------
 node_modules/
+.next/
+out/
 dist/
 .vite/
 *.tsbuildinfo

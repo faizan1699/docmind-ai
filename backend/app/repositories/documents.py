@@ -7,7 +7,7 @@ import uuid
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.document import Document, DocumentStatus
+from app.models.document import Document, DocumentChunk, DocumentStatus
 
 
 class DocumentRepository:
@@ -59,3 +59,18 @@ class DocumentRepository:
         )
         items = list((await self._db.scalars(statement)).all())
         return items, int(total or 0)
+
+    async def list_page_chunks(
+        self,
+        document_id: uuid.UUID,
+        page_number: int,
+    ) -> list[DocumentChunk]:
+        statement = (
+            select(DocumentChunk)
+            .where(
+                DocumentChunk.document_id == document_id,
+                DocumentChunk.page_number == page_number,
+            )
+            .order_by(DocumentChunk.chunk_index)
+        )
+        return list((await self._db.scalars(statement)).all())
