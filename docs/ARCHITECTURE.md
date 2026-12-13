@@ -1,8 +1,8 @@
 # DocMind AI — System Architecture
 
-> Status: **Phase 4 complete** (uploads, ingestion, embeddings, Chroma indexing).
-> This document is the single source of truth for architectural decisions and
-> is updated at the end of every phase.
+> Status: **Phase 5 complete** (uploads, ingestion, embeddings, Chroma indexing,
+> hybrid search). This document is the single source of truth for architectural
+> decisions and is updated at the end of every phase.
 
 ---
 
@@ -312,13 +312,29 @@ development.
 
 ### 5.2 Retrieval and grounding
 
+Phase 5 implements the search half of retrieval; Phase 6 adds prompt grounding.
+
+- **Hybrid candidates.** Semantic results come from Chroma (same provider/model
+  as ingestion, `RETRIEVAL_MIN_SCORE` threshold). Keyword results come from a
+  PostgreSQL `ILIKE` scan over chunk text, scored by matched terms and
+  occurrence count. Both paths are capped (default 20–100 candidates) so a
+  broad query cannot scan the whole corpus.
+- **Reciprocal rank fusion.** Semantic and keyword rankings are merged with
+  `1 / (60 + rank)`, then normalised to `0..1` for the API. A hit found by both
+  paths is labelled `hybrid`; otherwise `semantic` or `keyword`.
+- **Database revalidation.** Every fused hit is re-loaded from PostgreSQL with
+  `owner_id` and `status = indexed` filters. This makes renames show the current
+  filename, drops deleted chunks, and prevents a stale or partially failed
+  vector index from surfacing non-indexed content.
+- **Filters and pagination.** `documentIds` can narrow the scope; the same UUID
+  list is applied to both backends. Pages are clamped to 50 hits and snippets
+  are truncated to 320 characters around the first keyword match.
+- **Graceful degradation.** If the embedding provider or vector store is
+  unavailable, search logs the outage and returns keyword-only results instead
+  of failing the request.
 - **Query embedding** uses the same provider/model as ingestion; the model name
   and dimensions are recorded per document to detect mismatches after a model
   change.
-- **Metadata filtering** is mandatory: `owner_id` plus optional
-  `document_id ∈ scope`.
-- **Threshold**: chunks below `RETRIEVAL_MIN_SCORE` are discarded. If nothing
-  remains, the API returns a deterministic refusal without calling the LLM.
 - **Reranking** sits behind an interface (`Reranker`), defaulting to a no-op;
   a cross-encoder or hosted reranker can be enabled via config.
 - **Context builder** enforces `MAX_CONTEXT_TOKENS`, allocates a per-document
@@ -535,7 +551,7 @@ docmind/
 | 2 ✅ | Auth: register/login/refresh/logout, lockout, rate limits | Rotation, replay detection and lockout tested; 32 tests green |
 | 3 ✅ | Uploads, PDF extraction, page-aware chunking, async ingestion | Eager and Celery paths tested; 46 tests green |
 | 4 ✅ | Embeddings, Chroma indexing, vector cleanup | Idempotent re-index; deletion removes vectors; 53 tests green |
-| 5 | Hybrid search, retrieval API, citation-ready results | Owner-scoped search with filters and tests |
+| 5 ✅ | Hybrid search, retrieval API, citation-ready results | Owner-scoped, DB-revalidated search; 63 tests green |
 | 6 | RAG chat: CRUD, SSE streaming, citations, refusal | Cancellation, persistence and grounded-answer eval pass |
 | 7 | Summaries, comparison, extraction, flashcards, quiz | Structured outputs with citations |
 | 8 | Next.js UI: landing, dashboard, library, chat | End-to-end flow in browser |

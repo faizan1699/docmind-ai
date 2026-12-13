@@ -8,19 +8,26 @@ from __future__ import annotations
 
 import logging
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
 import strawberry
 from strawberry.types import Info
 
 from app.core.config import get_settings
 from app.core.database import check_database
-from app.core.exceptions import AppError, NotFoundError
+from app.core.exceptions import AppError, BadRequestError, NotFoundError
 from app.graphql.context import GraphQLContext
-from app.graphql.types import DocumentConnection, DocumentStatusType, DocumentType
+from app.graphql.types import (
+    DocumentConnection,
+    DocumentStatusType,
+    DocumentType,
+    SearchConnection,
+    SearchHitType,
+)
 from app.models.document import DocumentStatus
 from app.models.user import User
 from app.services import documents as document_service
+from app.services import search as search_service
 from graphql import GraphQLError
 
 logger = logging.getLogger("app.graphql")
@@ -70,6 +77,26 @@ def _parse_document_id(value: strawberry.ID) -> uuid.UUID:
 
 def _not_found(exc: NotFoundError) -> GraphQLError:
     return GraphQLError(exc.message, extensions={"code": exc.code})
+
+
+def _parse_document_ids(values: list[strawberry.ID] | None) -> list[uuid.UUID] | None:
+    if values is None:
+        return None
+    try:
+        return [uuid.UUID(str(value)) for value in values]
+    except ValueError as exc:
+        raise GraphQLError(
+            "A document id is invalid.",
+            extensions={"code": "bad_request"},
+        ) from exc
+
+
+@strawberry.input(description="Hybrid search query and optional document scope.")
+class SearchInput:
+    query: str
+    document_ids: list[strawberry.ID] | None = None
+    page: int = 1
+    page_size: int = 10
 
 
 @strawberry.type
@@ -152,6 +179,35 @@ class Query:
         except AppError as exc:
             raise GraphQLError(exc.message, extensions={"code": exc.code}) from exc
         return DocumentType.from_model(document)
+
+    @strawberry.field(
+        description="Hybrid semantic + keyword search over the caller's indexed chunks."
+    )
+    async def search(
+        self,
+        info: Info[GraphQLContext, Any],
+        search_input: Annotated[SearchInput, strawberry.argument(name="input")],
+    ) -> SearchConnection:
+        user = _require_user(info)
+        try:
+            result = await search_service.search_documents(
+                info.context["db"],
+                owner_id=user.id,
+                query=search_input.query,
+                document_ids=_parse_document_ids(search_input.document_ids),
+                page=search_input.page,
+                page_size=search_input.page_size,
+            )
+        except BadRequestError as exc:
+            raise GraphQLError(exc.message, extensions={"code": exc.code}) from exc
+        return SearchConnection(
+            items=[SearchHitType.from_hit(hit) for hit in result.items],
+            total=result.total,
+            page=result.page,
+            page_size=result.page_size,
+            pages=result.pages,
+            has_next=result.has_next,
+        )
 
 
 @strawberry.type

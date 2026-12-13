@@ -7,8 +7,8 @@ ask questions in natural language, and get answers grounded in the actual pages
 of your documents — with clickable citations, summaries, comparisons, search and
 study tools. Built as a multi-tenant SaaS with strict ownership isolation.
 
-> **Project status — Phase 4 complete.** Backend foundation, secure
-> authentication, PDF ingestion and vector indexing are in place. Hybrid search,
+> **Project status — Phase 5 complete.** Backend foundation, secure
+> authentication, PDF ingestion, vector indexing and hybrid search are in place.
 > RAG chat and the Next.js UI land in subsequent phases (see [Roadmap](#roadmap)).
 
 ---
@@ -52,6 +52,11 @@ study tools. Built as a multi-tenant SaaS with strict ownership isolation.
   offline provider) with batched generation and dimension validation.
 - ChromaDB indexing with tenant-filtered metadata, idempotent re-indexing and
   vector cleanup on delete; a memory backend keeps tests and offline dev fast.
+- Hybrid search via GraphQL: vector similarity fused with PostgreSQL keyword
+  matching, document filters, pagination and citation-ready snippets.
+- Search revalidates hits against indexed database rows, so renames, deletions
+  and failed documents cannot leak through a stale vector index.
+- Graceful keyword fallback when the embedding provider or vector index is down.
 - Typed, validated configuration with production fail-fast checks.
 - Async SQLAlchemy 2 + Alembic schema for users, documents, chunks,
   collections, conversations, messages and token tables.
@@ -60,7 +65,7 @@ study tools. Built as a multi-tenant SaaS with strict ownership isolation.
 - Liveness and readiness endpoints with database latency.
 - Docker Compose stack: PostgreSQL, Redis, ChromaDB, API, Celery worker.
 - Pytest suite (health, error handling, security primitives, authentication,
-  uploads, ingestion, ownership, embeddings and vector cleanup).
+  uploads, ingestion, ownership, embeddings, vector cleanup and hybrid search).
 
 **Delivered in later phases**
 
@@ -297,7 +302,7 @@ curl -X POST http://localhost:8000/graphql \
 | Query | `documents`, `document(id)` | ✅ 3 | Paginated, filterable library |
 | Query | `collections`, `conversations` | 7/6 | Lists with counts |
 | Query | `conversation(id)` | 6 | History with validated citations |
-| Query | `search(input)` | 5 | Semantic + keyword search |
+| Query | `search(input)` | ✅ 5 | Hybrid semantic + keyword search |
 | Mutation | `renameDocument`, `deleteDocument` | ✅ 3 | Library management |
 | Mutation | `createCollection`, `updateCollection`, `deleteCollection` | 7 | Collections |
 | Mutation | `createConversation`, `renameConversation`, `deleteConversation` | 6 | Chat management |
@@ -351,7 +356,7 @@ Errors:
 
 ```bash
 cd backend
-pytest                                  # 53 tests, SQLite + in-memory vectors
+pytest                                  # 63 tests, SQLite + in-memory vectors
 pytest --cov=app --cov-report=term-missing
 ruff check app tests
 black --check app tests migrations
@@ -400,8 +405,8 @@ public issue.
 | 2 | Auth, users, refresh rotation, lockout, rate limits | ✅ |
 | 3 | Uploads, PDF extraction, chunking, async ingestion | ✅ |
 | 4 | Embeddings, Chroma indexing, vector cleanup | ✅ |
-| 5 | Hybrid retrieval, search API, citation-ready results | Next |
-| 6 | Streaming chat, conversation persistence | Planned |
+| 5 | Hybrid retrieval, search API, citation-ready results | ✅ |
+| 6 | RAG chat, streaming, conversation persistence | Next |
 | 7 | Summaries, comparison, extraction, study tools | Planned |
 | 8 | Next.js dashboard, library, chat UI | Planned |
 | 9 | PDF viewer and citation navigation | Planned |
