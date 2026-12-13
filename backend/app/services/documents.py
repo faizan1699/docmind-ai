@@ -8,10 +8,11 @@ import uuid
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import NotFoundError, ServiceUnavailableError
 from app.models.document import Document, DocumentChunk, DocumentStatus
 from app.repositories.documents import DocumentRepository
 from app.services.storage import remove_stored_file, sanitize_filename
+from app.services.vector_store import VectorStoreError, get_vector_store
 
 MAX_PAGE_SIZE = 100
 
@@ -76,9 +77,21 @@ async def delete_document(
     owner_id: uuid.UUID,
     document_id: uuid.UUID,
 ) -> None:
-    """Delete database rows first, then best-effort remove the stored file."""
+    """Delete vectors, database rows and finally the stored file.
+
+    Vectors go first: if the index is unavailable we keep the document intact
+    rather than leaving retrievable content behind a deleted database row.
+    """
     document = await get_document(db, owner_id=owner_id, document_id=document_id)
     storage_path = document.storage_path
+
+    try:
+        await get_vector_store().delete_document(owner_id=owner_id, document_id=document.id)
+    except VectorStoreError as exc:
+        raise ServiceUnavailableError(
+            "The document could not be deleted because the search index is unavailable. "
+            "Please try again."
+        ) from exc
 
     # Delete chunks explicitly as well as via cascade so SQLite tests (where
     # foreign-key enforcement is off) behave like PostgreSQL.
