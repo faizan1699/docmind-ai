@@ -8,11 +8,13 @@ from typing import Any
 
 import strawberry
 
+from app.models.collection import Collection
 from app.models.conversation import Conversation
 from app.models.document import Document, DocumentStatus
 from app.models.message import Message, MessageRole
 from app.services.search import MatchType
 from app.services.search import SearchHit as ServiceSearchHit
+from app.services.tools import ToolItem, ToolResult
 
 
 @strawberry.enum(name="DocumentStatus")
@@ -228,3 +230,78 @@ class ConversationConnection:
     page_size: int
     pages: int
     has_next: bool
+
+
+@strawberry.type
+class CollectionType:
+    id: strawberry.ID
+    name: str
+    description: str | None
+    document_ids: list[strawberry.ID]
+    document_count: int
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_model(cls, collection: Collection) -> CollectionType:
+        return cls(
+            id=strawberry.ID(str(collection.id)),
+            name=collection.name,
+            description=collection.description,
+            document_ids=sorted(
+                strawberry.ID(str(document.id)) for document in collection.documents
+            ),
+            document_count=len(collection.documents),
+            created_at=collection.created_at,
+            updated_at=collection.updated_at,
+        )
+
+
+@strawberry.type
+class CollectionConnection:
+    items: list[CollectionType]
+    total: int
+    page: int
+    page_size: int
+    pages: int
+    has_next: bool
+
+
+@strawberry.type
+class ToolItemType:
+    title: str
+    content: str
+    citations: list[CitationType]
+    options: list[str]
+    answer: str | None
+    explanation: str | None
+
+    @classmethod
+    def from_model(cls, item: ToolItem) -> ToolItemType:
+        return cls(
+            title=item.title,
+            content=item.content,
+            citations=[CitationType.from_dict(citation) for citation in item.citations],
+            options=item.options,
+            answer=item.answer,
+            explanation=item.explanation,
+        )
+
+
+@strawberry.type
+class ToolResultType:
+    tool: str
+    title: str
+    overview: str
+    items: list[ToolItemType]
+    citations: list[CitationType]
+
+    @classmethod
+    def from_model(cls, result: ToolResult) -> ToolResultType:
+        return cls(
+            tool=result.tool,
+            title=result.title,
+            overview=result.overview,
+            items=[ToolItemType.from_model(item) for item in result.items],
+            citations=[CitationType.from_dict(citation) for citation in result.citations],
+        )

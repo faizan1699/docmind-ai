@@ -7,9 +7,9 @@ ask questions in natural language, and get answers grounded in the actual pages
 of your documents — with clickable citations, summaries, comparisons, search and
 study tools. Built as a multi-tenant SaaS with strict ownership isolation.
 
-> **Project status — Phase 6 complete.** Backend foundation, secure
-> authentication, PDF ingestion, vector indexing, hybrid search and grounded RAG
-> chat are in place. The Next.js UI lands in the next phase (see
+> **Project status — Phase 7 complete.** The backend is feature-complete:
+> authentication, ingestion, vector indexing, hybrid search, grounded RAG chat,
+> collections and grounded AI tools. The Next.js UI lands in the next phase (see
 > [Roadmap](#roadmap)).
 
 ---
@@ -65,6 +65,13 @@ study tools. Built as a multi-tenant SaaS with strict ownership isolation.
   scope and persisted citation metadata.
 - Streaming providers for OpenAI, Azure OpenAI and Ollama, plus a deterministic
   extractive provider for offline development and tests.
+- Ownership-scoped collections via GraphQL: create, rename, describe, paginate,
+  search and replace membership without deleting documents.
+- Grounded AI tools via GraphQL: summaries, document comparison, key-information
+  extraction, flashcards and multiple-choice quizzes, each item backed by
+  validated page citations.
+- AI tools accept hosted-provider JSON or fall back to a deterministic
+  extraction engine when a provider is unavailable.
 - Typed, validated configuration with production fail-fast checks.
 - Async SQLAlchemy 2 + Alembic schema for users, documents, chunks,
   collections, conversations, messages and token tables.
@@ -74,14 +81,12 @@ study tools. Built as a multi-tenant SaaS with strict ownership isolation.
 - Docker Compose stack: PostgreSQL, Redis, ChromaDB, API, Celery worker.
 - Pytest suite (health, error handling, security primitives, authentication,
   uploads, ingestion, ownership, embeddings, vector cleanup, hybrid search,
-  conversations and grounded chat).
+  conversations, grounded chat, collections and AI tools).
 
 **Delivered in later phases**
 
 - Email verification and password-reset flows.
 - Optional OCR for scanned PDFs and richer metadata extraction.
-- Smart summaries, document comparison, key-information extraction, flashcards
-  and quizzes.
 - Cross-encoder reranking and streaming-history summarisation.
 - Next.js SaaS UI: landing page, dashboard, library, three-column chat
   workspace, PDF viewer and analytics.
@@ -313,12 +318,13 @@ curl -X POST http://localhost:8000/graphql \
 | Query | `documents`, `document(id)` | ✅ 3 | Paginated, filterable library |
 | Query | `conversations` | ✅ 6 | Paginated list with document scope |
 | Query | `conversation(id)` | ✅ 6 | History with validated citations |
-| Query | `collections` | 7 | Lists with counts |
+| Query | `collections` | ✅ 7 | Paginated, searchable collections |
 | Query | `search(input)` | ✅ 5 | Hybrid semantic + keyword search |
 | Mutation | `renameDocument`, `deleteDocument` | ✅ 3 | Library management |
-| Mutation | `createCollection`, `updateCollection`, `deleteCollection` | 7 | Collections |
+| Mutation | `createCollection`, `updateCollection`, `deleteCollection` | ✅ 7 | Collections |
 | Mutation | `createConversation`, `renameConversation`, `deleteConversation` | ✅ 6 | Chat management |
-| Mutation | `summarize`, `compareDocuments`, `generateQuiz` | 7 | AI tools |
+| Mutation | `summarize`, `compareDocuments`, `extractKeyInformation` | ✅ 7 | Grounded AI tools |
+| Mutation | `generateFlashcards`, `generateQuiz` | ✅ 7 | Study tools |
 
 ### REST
 
@@ -368,7 +374,7 @@ Errors:
 
 ```bash
 cd backend
-pytest                                  # 75 tests, SQLite + in-memory vectors
+pytest                                  # 89 tests, SQLite + in-memory vectors
 pytest --cov=app --cov-report=term-missing
 ruff check app tests
 black --check app tests migrations
@@ -419,8 +425,8 @@ public issue.
 | 4 | Embeddings, Chroma indexing, vector cleanup | ✅ |
 | 5 | Hybrid retrieval, search API, citation-ready results | ✅ |
 | 6 | RAG chat, streaming, conversation persistence | ✅ |
-| 7 | Summaries, comparison, extraction, study tools | Next |
-| 8 | Next.js dashboard, library, chat UI | Planned |
+| 7 | Summaries, comparison, extraction, study tools | ✅ |
+| 8 | Next.js dashboard, library, chat UI | Next |
 | 9 | PDF viewer and citation navigation | Planned |
 | 10 | Hardening, performance, expanded tests | Planned |
 | 11 | Nginx, CI/CD, deployment guide, screenshots | Planned |

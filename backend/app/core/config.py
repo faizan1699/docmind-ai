@@ -153,6 +153,25 @@ class Settings(BaseSettings):
             raise ValueError("EMBEDDING_BATCH_SIZE must be positive")
         if self.chat_max_output_tokens <= 0:
             raise ValueError("CHAT_MAX_OUTPUT_TOKENS must be positive")
+        if self.retrieval_top_k <= 0:
+            raise ValueError("RETRIEVAL_TOP_K must be positive")
+        if self.max_context_tokens <= 0:
+            raise ValueError("MAX_CONTEXT_TOKENS must be positive")
+        if self.max_history_messages < 0:
+            raise ValueError("MAX_HISTORY_MESSAGES must not be negative")
+        if not 0.0 <= self.llm_temperature <= 2.0:
+            raise ValueError("LLM_TEMPERATURE must be between 0.0 and 2.0")
+        if self.llm_request_timeout_seconds <= 0:
+            raise ValueError("LLM_REQUEST_TIMEOUT_SECONDS must be positive")
+        if (
+            min(
+                self.auth_rate_limit_per_minute,
+                self.api_rate_limit_per_minute,
+                self.chat_rate_limit_per_minute,
+            )
+            <= 0
+        ):
+            raise ValueError("Rate limits must be positive")
         if not self.vector_collection_name.replace("_", "").isalnum():
             raise ValueError("VECTOR_COLLECTION_PREFIX must be alphanumeric or underscores")
         if len(self.vector_collection_name) > 63:

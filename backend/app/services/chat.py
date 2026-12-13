@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Sequence
@@ -19,6 +18,12 @@ from app.models.conversation import Conversation
 from app.models.message import MessageRole
 from app.services import conversations as conversation_service
 from app.services import search as search_service
+from app.services.citations import (
+    CitationFilter as _CitationFilter,
+)
+from app.services.citations import (
+    citations_from_text as _citations,
+)
 from app.services.llm import (
     ChatTurn,
     LLMError,
@@ -35,8 +40,6 @@ REFUSAL_MESSAGE = (
     "Try adding a relevant document or rephrasing the question."
 )
 MAX_HISTORY_CHARS = 2_000
-CITATION_EXCERPT_CHARS = 300
-_MARKER_RE = re.compile(r"\[S(\d+)\]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,28 +88,6 @@ def _build_sources(hits: Sequence[SearchHit], max_context_tokens: int) -> list[S
     return sources
 
 
-def _citations(answer: str, sources: Sequence[Source]) -> list[dict[str, Any]]:
-    citations: list[dict[str, Any]] = []
-    seen: set[int] = set()
-    for match in _MARKER_RE.finditer(answer):
-        number = int(match.group(1))
-        if number in seen or not 1 <= number <= len(sources):
-            continue
-        seen.add(number)
-        source = sources[number - 1]
-        citations.append(
-            {
-                "document_id": str(source.document_id),
-                "filename": source.filename,
-                "page": source.page_number,
-                "chunk_index": source.chunk_index,
-                "chunk_id": f"{source.document_id}:{source.chunk_index}",
-                "excerpt": source.text[:CITATION_EXCERPT_CHARS],
-            }
-        )
-    return citations
-
-
 def _usage(answer: str, question: str, context: GroundedContext) -> dict[str, int]:
     prompt_chars = (
         len(question)
@@ -124,56 +105,6 @@ def _usage(answer: str, question: str, context: GroundedContext) -> dict[str, in
 
 def _event(name: str, payload: Any) -> str:
     return f"event: {name}\ndata: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
-
-
-class _CitationFilter:
-    """Remove invalid source markers from a token stream, even when split."""
-
-    def __init__(self, source_count: int) -> None:
-        self._source_count = source_count
-        self._buffer = ""
-
-    def feed(self, chunk: str) -> str:
-        self._buffer += chunk
-        output: list[str] = []
-        while self._buffer:
-            start = self._buffer.find("[")
-            if start < 0:
-                output.append(self._buffer)
-                self._buffer = ""
-                break
-            if start:
-                output.append(self._buffer[:start])
-                self._buffer = self._buffer[start:]
-
-            end = self._buffer.find("]")
-            if end < 0:
-                if len(self._buffer) > 8:
-                    output.append(self._buffer[0])
-                    self._buffer = self._buffer[1:]
-                    continue
-                break
-
-            candidate = self._buffer[: end + 1]
-            match = _MARKER_RE.fullmatch(candidate)
-            if match is not None:
-                number = int(match.group(1))
-                if 1 <= number <= self._source_count:
-                    output.append(candidate)
-                self._buffer = self._buffer[end + 1 :]
-                continue
-
-            output.append(self._buffer[0])
-            self._buffer = self._buffer[1:]
-        return "".join(output)
-
-    def flush(self) -> str:
-        remaining, self._buffer = self._buffer, ""
-        match = _MARKER_RE.fullmatch(remaining)
-        if match is None:
-            return remaining
-        number = int(match.group(1))
-        return remaining if 1 <= number <= self._source_count else ""
 
 
 def _chunks(text: str, size: int = 32) -> list[str]:

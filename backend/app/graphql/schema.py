@@ -18,6 +18,8 @@ from app.core.database import check_database
 from app.core.exceptions import AppError, BadRequestError, NotFoundError
 from app.graphql.context import GraphQLContext
 from app.graphql.types import (
+    CollectionConnection,
+    CollectionType,
     ConversationConnection,
     ConversationDetailType,
     ConversationType,
@@ -26,12 +28,16 @@ from app.graphql.types import (
     DocumentType,
     SearchConnection,
     SearchHitType,
+    ToolResultType,
 )
 from app.models.document import DocumentStatus
 from app.models.user import User
+from app.services import collections as collection_service
 from app.services import conversations as conversation_service
 from app.services import documents as document_service
 from app.services import search as search_service
+from app.services import tools as tool_service
+from app.services.tools import ToolName
 from graphql import GraphQLError
 
 logger = logging.getLogger("app.graphql")
@@ -89,6 +95,16 @@ def _parse_conversation_id(value: strawberry.ID) -> uuid.UUID:
         ) from exc
 
 
+def _parse_collection_id(value: strawberry.ID) -> uuid.UUID:
+    try:
+        return uuid.UUID(str(value))
+    except ValueError as exc:
+        raise GraphQLError(
+            "Collection id is invalid.",
+            extensions={"code": "bad_request"},
+        ) from exc
+
+
 def _not_found(exc: NotFoundError) -> GraphQLError:
     return GraphQLError(exc.message, extensions={"code": exc.code})
 
@@ -111,6 +127,31 @@ class SearchInput:
     document_ids: list[strawberry.ID] | None = None
     page: int = 1
     page_size: int = 10
+
+
+@strawberry.input(description="Documents and size for a grounded AI tool.")
+class ToolInput:
+    document_ids: list[strawberry.ID]
+    max_items: int = 5
+
+
+async def _run_tool(
+    info: Info[GraphQLContext, Any],
+    tool: ToolName,
+    tool_input: ToolInput,
+) -> ToolResultType:
+    user = _require_user(info)
+    try:
+        result = await tool_service.run_tool(
+            info.context["db"],
+            owner_id=user.id,
+            tool=tool,
+            document_ids=_parse_document_ids(tool_input.document_ids) or [],
+            max_items=tool_input.max_items,
+        )
+    except AppError as exc:
+        raise GraphQLError(exc.message, extensions={"code": exc.code}) from exc
+    return ToolResultType.from_model(result)
 
 
 @strawberry.type
@@ -264,6 +305,31 @@ class Query:
             raise GraphQLError(exc.message, extensions={"code": exc.code}) from exc
         return ConversationDetailType.from_model(conversation)
 
+    @strawberry.field(description="Paginated, searchable list of the caller's collections.")
+    async def collections(
+        self,
+        info: Info[GraphQLContext, Any],
+        page: int = 1,
+        page_size: int = 20,
+        search: str | None = None,
+    ) -> CollectionConnection:
+        user = _require_user(info)
+        items, total, page, page_size, has_next = await collection_service.list_collections(
+            info.context["db"],
+            owner_id=user.id,
+            page=page,
+            page_size=page_size,
+            search=search,
+        )
+        return CollectionConnection(
+            items=[CollectionType.from_model(item) for item in items],
+            total=total,
+            page=page,
+            page_size=page_size,
+            pages=(total + page_size - 1) // page_size if total else 0,
+            has_next=has_next,
+        )
+
 
 @strawberry.type
 class Mutation:
@@ -357,6 +423,107 @@ class Mutation:
         except AppError as exc:
             raise GraphQLError(exc.message, extensions={"code": exc.code}) from exc
         return True
+
+    @strawberry.mutation(description="Create a collection with optional documents.")
+    async def create_collection(
+        self,
+        info: Info[GraphQLContext, Any],
+        name: str,
+        description: str | None = None,
+        document_ids: list[strawberry.ID] | None = None,
+    ) -> CollectionType:
+        user = _require_user(info)
+        try:
+            collection = await collection_service.create_collection(
+                info.context["db"],
+                owner_id=user.id,
+                name=name,
+                description=description,
+                document_ids=_parse_document_ids(document_ids),
+            )
+        except AppError as exc:
+            raise GraphQLError(exc.message, extensions={"code": exc.code}) from exc
+        return CollectionType.from_model(collection)
+
+    @strawberry.mutation(description="Update a collection's metadata or document scope.")
+    async def update_collection(
+        self,
+        info: Info[GraphQLContext, Any],
+        collection_id: strawberry.ID,
+        name: str | None = None,
+        description: str | None = None,
+        document_ids: list[strawberry.ID] | None = None,
+    ) -> CollectionType:
+        user = _require_user(info)
+        try:
+            collection = await collection_service.update_collection(
+                info.context["db"],
+                owner_id=user.id,
+                collection_id=_parse_collection_id(collection_id),
+                name=name,
+                description=description,
+                document_ids=_parse_document_ids(document_ids),
+            )
+        except AppError as exc:
+            raise GraphQLError(exc.message, extensions={"code": exc.code}) from exc
+        return CollectionType.from_model(collection)
+
+    @strawberry.mutation(description="Delete a collection without deleting its documents.")
+    async def delete_collection(
+        self,
+        info: Info[GraphQLContext, Any],
+        collection_id: strawberry.ID,
+    ) -> bool:
+        user = _require_user(info)
+        try:
+            await collection_service.delete_collection(
+                info.context["db"],
+                owner_id=user.id,
+                collection_id=_parse_collection_id(collection_id),
+            )
+        except AppError as exc:
+            raise GraphQLError(exc.message, extensions={"code": exc.code}) from exc
+        return True
+
+    @strawberry.mutation(description="Generate a grounded summary of selected documents.")
+    async def summarize(
+        self,
+        info: Info[GraphQLContext, Any],
+        tool_input: Annotated[ToolInput, strawberry.argument(name="input")],
+    ) -> ToolResultType:
+        return await _run_tool(info, "summary", tool_input)
+
+    @strawberry.mutation(description="Compare two or more indexed documents.")
+    async def compare_documents(
+        self,
+        info: Info[GraphQLContext, Any],
+        tool_input: Annotated[ToolInput, strawberry.argument(name="input")],
+    ) -> ToolResultType:
+        return await _run_tool(info, "compare", tool_input)
+
+    @strawberry.mutation(description="Extract grounded key information from documents.")
+    async def extract_key_information(
+        self,
+        info: Info[GraphQLContext, Any],
+        tool_input: Annotated[ToolInput, strawberry.argument(name="input")],
+    ) -> ToolResultType:
+        return await _run_tool(info, "extract", tool_input)
+
+    @strawberry.mutation(description="Generate study flashcards from selected documents.")
+    async def generate_flashcards(
+        self,
+        info: Info[GraphQLContext, Any],
+        tool_input: Annotated[ToolInput, strawberry.argument(name="input")],
+    ) -> ToolResultType:
+        return await _run_tool(info, "flashcards", tool_input)
+
+    @strawberry.mutation(description="Generate a grounded multiple-choice quiz.")
+    async def generate_quiz(
+        self,
+        info: Info[GraphQLContext, Any],
+        tool_input: Annotated[ToolInput, strawberry.argument(name="input")],
+    ) -> ToolResultType:
+        return await _run_tool(info, "quiz", tool_input)
 
 
 schema = strawberry.Schema(query=Query, mutation=Mutation)

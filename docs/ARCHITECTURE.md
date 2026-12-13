@@ -1,8 +1,9 @@
 # DocMind AI — System Architecture
 
-> Status: **Phase 6 complete** (uploads, ingestion, embeddings, Chroma indexing,
-> hybrid search, grounded streaming chat). This document is the single source of
-> truth for architectural decisions and is updated at the end of every phase.
+> Status: **Phase 7 complete** (uploads, ingestion, embeddings, Chroma indexing,
+> hybrid search, grounded streaming chat, collections, AI tools). This document
+> is the single source of truth for architectural decisions and is updated at
+> the end of every phase.
 
 ---
 
@@ -398,6 +399,30 @@ persisted only after a complete answer exists, so a client disconnect or
 provider failure cannot leave a half-written assistant turn. Provider errors are
 reported as a safe `error` event rather than a stack trace.
 
+### 5.5 Collections and grounded AI tools
+
+**Collections** group owned documents without changing the documents themselves.
+The unique key is `(owner_id, name)`, membership is validated against indexed,
+owner-scoped documents in the service layer, and deletion removes only the
+collection and its junction rows. Listing supports pagination and text search
+over name/description.
+
+**AI tools** reuse the same source blocks and citation validator as chat:
+
+- `summarize`, `compareDocuments`, `extractKeyInformation`, `generateFlashcards`
+  and `generateQuiz` accept 1–10 document IDs and a bounded item count.
+- Up to 12 chunks per document are sampled across the document, so a summary is
+  not limited to the first page. Sources are numbered `[S1]`, `[S2]`, ….
+- Hosted providers are asked for a single JSON object with `title`, `overview`
+  and `items`; markers in any text field are validated against the supplied
+  sources before the response leaves the service.
+- If the provider fails, returns invalid JSON, or the deployment uses
+  `LLM_PROVIDER=extractive`, a deterministic extraction engine produces grounded
+  summaries, shared/distinctive comparison terms, fill-in-the-blank flashcards
+  and multiple-choice quizzes from the same chunks.
+- Every item and the result as a whole carry deduplicated citations; no page
+  number or excerpt is invented by the model.
+
 ---
 
 ## 6. Frontend architecture (Next.js)
@@ -568,7 +593,7 @@ docmind/
 | 4 ✅ | Embeddings, Chroma indexing, vector cleanup | Idempotent re-index; deletion removes vectors; 53 tests green |
 | 5 ✅ | Hybrid search, retrieval API, citation-ready results | Owner-scoped, DB-revalidated search; 63 tests green |
 | 6 ✅ | RAG chat: CRUD, SSE streaming, citations, refusal | Streamed grounded answers, validated citations and refusals tested; 75 tests green |
-| 7 | Summaries, comparison, extraction, flashcards, quiz | Structured outputs with citations |
+| 7 ✅ | Summaries, comparison, extraction, flashcards, quiz | Structured, citation-validated tool outputs; 89 tests green |
 | 8 | Next.js UI: landing, dashboard, library, chat | End-to-end flow in browser |
 | 9 | PDF viewer, citation navigation, highlights | Click citation → exact page |
 | 10 | Rate limiting hardening, tests, load/perf | Coverage threshold, security checklist |

@@ -43,12 +43,14 @@ from app.main import app
 from app.models import (
     AuthToken,
     Base,
+    Collection,
     Conversation,
     Document,
     DocumentChunk,
     Message,
     RefreshToken,
     User,
+    collection_documents,
     conversation_documents,
 )
 from app.services.vector_store import clear_memory_vectors
@@ -72,6 +74,8 @@ async def _clean_tables() -> AsyncIterator[None]:
         await session.execute(delete(Message))
         await session.execute(delete(conversation_documents))
         await session.execute(delete(Conversation))
+        await session.execute(delete(collection_documents))
+        await session.execute(delete(Collection))
         await session.execute(delete(DocumentChunk))
         await session.execute(delete(Document))
         await session.execute(delete(RefreshToken))

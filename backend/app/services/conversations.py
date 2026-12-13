@@ -10,10 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BadRequestError, NotFoundError
 from app.models.conversation import Conversation
-from app.models.document import Document, DocumentStatus
 from app.models.message import Message, MessageRole
 from app.repositories.conversations import ConversationRepository
-from app.repositories.documents import DocumentRepository
+from app.services.documents import load_indexed_documents
 
 DEFAULT_TITLE = "New conversation"
 MAX_TITLE_LENGTH = 200
@@ -67,28 +66,6 @@ async def get_conversation(
     return conversation
 
 
-async def _load_scope_documents(
-    db: AsyncSession,
-    *,
-    owner_id: uuid.UUID,
-    document_ids: Sequence[uuid.UUID],
-) -> list[Document]:
-    repository = DocumentRepository(db)
-    documents: list[Document] = []
-    seen: set[uuid.UUID] = set()
-    for document_id in document_ids:
-        if document_id in seen:
-            continue
-        seen.add(document_id)
-        document = await repository.get_owned(document_id, owner_id)
-        if document is None:
-            raise NotFoundError("Document not found.")
-        if document.status is not DocumentStatus.INDEXED:
-            raise BadRequestError("Only indexed documents can be added to a conversation.")
-        documents.append(document)
-    return documents
-
-
 async def create_conversation(
     db: AsyncSession,
     *,
@@ -96,7 +73,7 @@ async def create_conversation(
     title: str | None = None,
     document_ids: Sequence[uuid.UUID] | None = None,
 ) -> Conversation:
-    documents = await _load_scope_documents(
+    documents = await load_indexed_documents(
         db,
         owner_id=owner_id,
         document_ids=document_ids or [],
