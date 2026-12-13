@@ -7,9 +7,11 @@ ask questions in natural language, and get answers grounded in the actual pages
 of your documents — with clickable citations, summaries, comparisons, search and
 study tools. Built as a multi-tenant SaaS with strict ownership isolation.
 
-> **Project status — Phase 4 complete.** Backend foundation, secure
-> authentication, PDF ingestion and vector indexing are in place. Hybrid search,
-> RAG chat and the Next.js UI land in subsequent phases (see [Roadmap](#roadmap)).
+> **Project status - Phase 9 complete.** The product ships a FastAPI backend
+> and a separate Next.js 16 app: landing, auth, dashboard, document library,
+> PDF viewer with citation navigation, grounded streaming chat, collections,
+> AI tools and settings. Phase 10 hardening and Phase 11 deployment remain (see
+> [Roadmap](#roadmap)).
 
 ---
 
@@ -52,6 +54,32 @@ study tools. Built as a multi-tenant SaaS with strict ownership isolation.
   offline provider) with batched generation and dimension validation.
 - ChromaDB indexing with tenant-filtered metadata, idempotent re-indexing and
   vector cleanup on delete; a memory backend keeps tests and offline dev fast.
+- Hybrid search via GraphQL: vector similarity fused with PostgreSQL keyword
+  matching, document filters, pagination and citation-ready snippets.
+- Search revalidates hits against indexed database rows, so renames, deletions
+  and failed documents cannot leak through a stale vector index.
+- Graceful keyword fallback when the embedding provider or vector index is down.
+- Grounded RAG chat over SSE: conversation-scoped retrieval, a bounded source
+  context, streamed answers, validated page citations and deterministic refusals
+  when the evidence is insufficient.
+- Conversation CRUD and history via GraphQL, including per-conversation document
+  scope and persisted citation metadata.
+- Streaming providers for OpenAI, Azure OpenAI and Ollama, plus a deterministic
+  extractive provider for offline development and tests.
+- Ownership-scoped collections via GraphQL: create, rename, describe, paginate,
+  search and replace membership without deleting documents.
+- Grounded AI tools via GraphQL: summaries, document comparison, key-information
+  extraction, flashcards and multiple-choice quizzes, each item backed by
+  validated page citations.
+- AI tools accept hosted-provider JSON or fall back to a deterministic
+  extraction engine when a provider is unavailable.
+- Next.js 16 frontend: marketing landing page, auth flows, responsive app shell,
+  dashboard, searchable library with upload/rename/delete, document viewer,
+  streaming chat workspace, collection management and AI tool workspaces.
+- PDF viewer streams the original file as an authenticated blob, jumps to the
+  cited page and highlights the cited excerpt in the indexed page text.
+- In-memory access tokens, single-flight refresh, same-origin API proxy and
+  TanStack Query caching with automatic polling during ingestion.
 - Typed, validated configuration with production fail-fast checks.
 - Async SQLAlchemy 2 + Alembic schema for users, documents, chunks,
   collections, conversations, messages and token tables.
@@ -60,19 +88,15 @@ study tools. Built as a multi-tenant SaaS with strict ownership isolation.
 - Liveness and readiness endpoints with database latency.
 - Docker Compose stack: PostgreSQL, Redis, ChromaDB, API, Celery worker.
 - Pytest suite (health, error handling, security primitives, authentication,
-  uploads, ingestion, ownership, embeddings and vector cleanup).
+  uploads, ingestion, ownership, embeddings, vector cleanup, hybrid search,
+  conversations, grounded chat, collections and AI tools).
 
 **Delivered in later phases**
 
 - Email verification and password-reset flows.
 - Optional OCR for scanned PDFs and richer metadata extraction.
-- RAG chat with streaming answers, exact page citations and refusals when
-  evidence is insufficient.
-- Smart summaries, document comparison, key-information extraction, flashcards
-  and quizzes.
-- Semantic + keyword search with filters and highlighted previews.
-- Next.js SaaS UI: landing page, dashboard, library, three-column chat
-  workspace, PDF viewer and analytics.
+- Cross-encoder reranking and streaming-history summarisation.
+- Analytics dashboards and usage insight.
 
 ---
 
@@ -80,7 +104,7 @@ study tools. Built as a multi-tenant SaaS with strict ownership isolation.
 
 ```mermaid
 flowchart LR
-    U[Browser] --> FE[Next.js 15]
+    U[Browser] --> FE[Next.js 16]
     FE -->|/api rewrite| API[FastAPI]
     API --> PG[(PostgreSQL)]
     API --> RD[(Redis)]
@@ -96,6 +120,11 @@ Deep dive: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — layering, ER
 diagram, RAG design, prompt-injection defences, auth/session model and ADRs.
 
 ### Repository layout
+
+The backend tree below is paired with `frontend/` (Next.js 16 App Router):
+landing and auth routes, a protected app shell, dashboard, library, document
+viewer, chat, collections, AI tools and settings, plus shared API/GraphQL/SSE
+clients.
 
 ```
 docmind/
@@ -129,7 +158,7 @@ docmind/
 | Data | PostgreSQL 16, Redis 7, ChromaDB 1.5 |
 | AI | Configurable LLM and embedding providers (OpenAI default), modular RAG |
 | Background jobs | Celery + Redis |
-| Frontend | Next.js 15 (App Router), TypeScript, Tailwind CSS, shadcn/ui, TanStack Query, Zustand, React Hook Form, Zod, Recharts, Lucide |
+| Frontend | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4, TanStack Query, Zustand, React Markdown, Lucide |
 | Infrastructure | Docker, Docker Compose, Nginx (Phase 11), GitHub Actions |
 
 ---
@@ -158,6 +187,7 @@ docker compose exec backend alembic upgrade head
 
 | Service | URL |
 | --- | --- |
+| Web app | http://localhost:3000 |
 | API | http://localhost:8000 |
 | GraphQL / GraphiQL | http://localhost:8000/graphql |
 | Swagger UI | http://localhost:8000/docs |
@@ -204,6 +234,21 @@ local run without Docker, set `INGESTION_EAGER=true` to process PDFs inline and
 without an API key or ChromaDB. Production uses Chroma and a real embedding
 provider.
 
+### Option C - frontend locally
+
+The Next.js app proxies `/api/*` and `/graphql` to FastAPI, so the browser only
+talks to one origin and refresh cookies stay first-party.
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:3000. By default the proxy targets
+`http://localhost:8000`; set `API_INTERNAL_URL` to another origin when needed.
+Production uses `npm run build` followed by `npm start`.
+
 ### Useful commands
 
 ```bash
@@ -219,6 +264,11 @@ uvicorn app.main:app --reload
 
 # Run the worker
 celery -A app.workers.celery_app worker --loglevel=INFO
+
+# Frontend (from frontend/)
+npm run dev
+npm run build
+npm run typecheck
 ```
 
 ---
@@ -239,8 +289,13 @@ derived or has a working default in `app/core/config.py`.
 | `CHROMA_HOST` / `CHROMA_PORT` | optional | Local default `localhost:8001`; Compose overrides to `chroma:8000`. |
 | `VECTOR_STORE_BACKEND` | optional | `chroma` (default) or `memory`; memory is for tests/offline dev only. |
 | `EMBEDDING_PROVIDER` | optional | `openai` (default), `sentence_transformers`, or `deterministic` for offline dev/tests. |
+| `LLM_PROVIDER` | optional | `openai` (default), `azure_openai`, `ollama`, or `extractive` for offline dev/tests. |
+| `OPENAI_API_KEY` | Phase 4+ | Server-side only; required for OpenAI embeddings and OpenAI/Azure chat. Never exposed to the frontend. |
+| `OPENAI_BASE_URL` | optional | OpenAI-compatible base URL (defaults to `https://api.openai.com/v1`). |
+| `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_DEPLOYMENT` | Azure chat | Required when `LLM_PROVIDER=azure_openai`. |
+| `OLLAMA_BASE_URL` | Ollama chat | Defaults to `http://localhost:11434`. |
 | `CORS_ORIGINS` | optional | Comma-separated browser origins; defaults to the Next.js dev server. |
-| `OPENAI_API_KEY` | Phase 4+ | Server-side only; required for OpenAI embeddings and later chat. Never exposed to the frontend. |
+| `API_INTERNAL_URL` | frontend | Server-side proxy target for `/api/*` and `/graphql`; defaults to `http://localhost:8000`. |
 
 Tuning knobs — chunk size/overlap, `RETRIEVAL_TOP_K`, similarity threshold,
 context/history budgets, token TTLs, DB pool sizes, upload limits, provider and
@@ -295,13 +350,15 @@ curl -X POST http://localhost:8000/graphql \
 | --- | --- | --- | --- |
 | Query | `serviceInfo`, `health` | ✅ 1 | Service metadata and dependency health |
 | Query | `documents`, `document(id)` | ✅ 3 | Paginated, filterable library |
-| Query | `collections`, `conversations` | 7/6 | Lists with counts |
-| Query | `conversation(id)` | 6 | History with validated citations |
-| Query | `search(input)` | 5 | Semantic + keyword search |
+| Query | `conversations` | ✅ 6 | Paginated list with document scope |
+| Query | `conversation(id)` | ✅ 6 | History with validated citations |
+| Query | `collections` | ✅ 7 | Paginated, searchable collections |
+| Query | `search(input)` | ✅ 5 | Hybrid semantic + keyword search |
 | Mutation | `renameDocument`, `deleteDocument` | ✅ 3 | Library management |
-| Mutation | `createCollection`, `updateCollection`, `deleteCollection` | 7 | Collections |
-| Mutation | `createConversation`, `renameConversation`, `deleteConversation` | 6 | Chat management |
-| Mutation | `summarize`, `compareDocuments`, `generateQuiz` | 7 | AI tools |
+| Mutation | `createCollection`, `updateCollection`, `deleteCollection` | ✅ 7 | Collections |
+| Mutation | `createConversation`, `renameConversation`, `deleteConversation` | ✅ 6 | Chat management |
+| Mutation | `summarize`, `compareDocuments`, `extractKeyInformation` | ✅ 7 | Grounded AI tools |
+| Mutation | `generateFlashcards`, `generateQuiz` | ✅ 7 | Study tools |
 
 ### REST
 
@@ -316,7 +373,9 @@ curl -X POST http://localhost:8000/graphql \
 | `GET` | `/api/v1/auth/me` | ✅ 2 | Current user profile |
 | `POST` | `/api/v1/documents/upload` | ✅ 3 | Multipart PDF upload |
 | `GET` | `/api/v1/documents/{id}/status` | ✅ 3 | Ingestion polling |
-| `POST` | `/api/v1/chat/conversations/{id}/messages` | 6 | Ask; SSE token stream |
+| `GET` | `/api/v1/documents/{id}/file` | Phase 9 | Owner-scoped inline PDF stream |
+| `GET` | `/api/v1/documents/{id}/pages/{page}` | Phase 9 | Page chunks for citation highlight |
+| `POST` | `/api/v1/chat/conversations/{id}/messages` | ✅ 6 | Ask; SSE token stream |
 
 Example readiness response:
 
@@ -351,11 +410,19 @@ Errors:
 
 ```bash
 cd backend
-pytest                                  # 53 tests, SQLite + in-memory vectors
+pytest                                  # 90 tests, SQLite + in-memory vectors
 pytest --cov=app --cov-report=term-missing
 ruff check app tests
 black --check app tests migrations
 mypy app
+```
+
+Frontend checks:
+
+```bash
+cd frontend
+npm run typecheck
+npm run build
 ```
 
 The suite configures `ENVIRONMENT=test` and an in-memory database before the app
@@ -400,12 +467,12 @@ public issue.
 | 2 | Auth, users, refresh rotation, lockout, rate limits | ✅ |
 | 3 | Uploads, PDF extraction, chunking, async ingestion | ✅ |
 | 4 | Embeddings, Chroma indexing, vector cleanup | ✅ |
-| 5 | Hybrid retrieval, search API, citation-ready results | Next |
-| 6 | Streaming chat, conversation persistence | Planned |
-| 7 | Summaries, comparison, extraction, study tools | Planned |
-| 8 | Next.js dashboard, library, chat UI | Planned |
-| 9 | PDF viewer and citation navigation | Planned |
-| 10 | Hardening, performance, expanded tests | Planned |
+| 5 | Hybrid retrieval, search API, citation-ready results | ✅ |
+| 6 | RAG chat, streaming, conversation persistence | ✅ |
+| 7 | Summaries, comparison, extraction, study tools | ✅ |
+| 8 | Next.js dashboard, library, chat UI | Complete |
+| 9 | PDF viewer and citation navigation | Complete |
+| 10 | Hardening, performance, expanded tests | Next |
 | 11 | Nginx, CI/CD, deployment guide, screenshots | Planned |
 
 ---

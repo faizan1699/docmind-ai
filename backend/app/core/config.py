@@ -18,7 +18,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 REPO_ROOT = BACKEND_DIR.parent
 
 Environment = Literal["local", "test", "staging", "production"]
-LLMProvider = Literal["openai", "azure_openai", "ollama"]
+LLMProvider = Literal["openai", "azure_openai", "ollama", "extractive"]
 EmbeddingProvider = Literal["openai", "sentence_transformers", "deterministic"]
 VectorStoreBackend = Literal["chroma", "memory"]
 
@@ -92,9 +92,14 @@ class Settings(BaseSettings):
     llm_provider: LLMProvider = "openai"
     openai_api_key: SecretStr | None = None
     openai_base_url: str | None = None
+    azure_openai_endpoint: str | None = None
+    azure_openai_deployment: str | None = None
+    azure_openai_api_version: str = "2024-10-21"
+    ollama_base_url: str = "http://localhost:11434"
     llm_model: str = "gpt-4o-mini"
     llm_temperature: float = 0.1
     llm_request_timeout_seconds: int = 60
+    chat_max_output_tokens: int = 1024
 
     embedding_provider: EmbeddingProvider = "openai"
     embedding_model: str = "text-embedding-3-small"
@@ -114,6 +119,7 @@ class Settings(BaseSettings):
     rate_limit_enabled: bool = True
     auth_rate_limit_per_minute: int = 10
     api_rate_limit_per_minute: int = 120
+    chat_rate_limit_per_minute: int = 30
 
     # -- Derived helpers ----------------------------------------------------
     @field_validator("cors_origins", "allowed_upload_types", mode="before")
@@ -145,6 +151,27 @@ class Settings(BaseSettings):
             raise ValueError("EMBEDDING_DIMENSIONS must be positive")
         if self.embedding_batch_size <= 0:
             raise ValueError("EMBEDDING_BATCH_SIZE must be positive")
+        if self.chat_max_output_tokens <= 0:
+            raise ValueError("CHAT_MAX_OUTPUT_TOKENS must be positive")
+        if self.retrieval_top_k <= 0:
+            raise ValueError("RETRIEVAL_TOP_K must be positive")
+        if self.max_context_tokens <= 0:
+            raise ValueError("MAX_CONTEXT_TOKENS must be positive")
+        if self.max_history_messages < 0:
+            raise ValueError("MAX_HISTORY_MESSAGES must not be negative")
+        if not 0.0 <= self.llm_temperature <= 2.0:
+            raise ValueError("LLM_TEMPERATURE must be between 0.0 and 2.0")
+        if self.llm_request_timeout_seconds <= 0:
+            raise ValueError("LLM_REQUEST_TIMEOUT_SECONDS must be positive")
+        if (
+            min(
+                self.auth_rate_limit_per_minute,
+                self.api_rate_limit_per_minute,
+                self.chat_rate_limit_per_minute,
+            )
+            <= 0
+        ):
+            raise ValueError("Rate limits must be positive")
         if not self.vector_collection_name.replace("_", "").isalnum():
             raise ValueError("VECTOR_COLLECTION_PREFIX must be alphanumeric or underscores")
         if len(self.vector_collection_name) > 63:

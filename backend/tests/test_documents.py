@@ -223,6 +223,44 @@ async def test_status_endpoint_is_ownership_scoped(client: AsyncClient) -> None:
     assert allowed.json()["status"] == "indexed"
 
 
+async def test_document_file_and_page_are_owner_scoped(client: AsyncClient) -> None:
+    owner = await _authenticate(client, "viewer-owner@example.com")
+    pdf = make_pdf("Alpha page about contracts.", "Beta page about notices.")
+    uploaded = await _upload(client, owner, pdf, filename="viewer.pdf")
+    document_id = uploaded.json()["id"]
+
+    file_response = await client.get(f"/api/v1/documents/{document_id}/file", headers=owner)
+    assert file_response.status_code == 200
+    assert file_response.headers["content-type"] == "application/pdf"
+    assert "inline" in file_response.headers["content-disposition"]
+    assert file_response.headers["x-content-type-options"] == "nosniff"
+    assert file_response.content == pdf
+
+    first_page = await client.get(f"/api/v1/documents/{document_id}/pages/1", headers=owner)
+    assert first_page.status_code == 200
+    page = first_page.json()
+    assert page["document_id"] == document_id
+    assert page["page_number"] == 1
+    assert page["page_count"] == 2
+    assert page["chunks"]
+    assert "Alpha" in page["chunks"][0]["content"]
+
+    second_page = await client.get(f"/api/v1/documents/{document_id}/pages/2", headers=owner)
+    assert second_page.status_code == 200
+    assert "Beta" in second_page.json()["chunks"][0]["content"]
+
+    missing_page = await client.get(f"/api/v1/documents/{document_id}/pages/99", headers=owner)
+    assert missing_page.status_code == 404
+
+    intruder = await _authenticate(client, "viewer-intruder@example.com")
+    assert (
+        await client.get(f"/api/v1/documents/{document_id}/file", headers=intruder)
+    ).status_code == 404
+    assert (
+        await client.get(f"/api/v1/documents/{document_id}/pages/1", headers=intruder)
+    ).status_code == 404
+
+
 async def test_graphql_documents_require_authentication(client: AsyncClient) -> None:
     body = await _graphql(
         client,

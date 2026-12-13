@@ -96,6 +96,14 @@ async def auth_rate_limit(request: Request) -> None:
     )
 
 
+async def chat_rate_limit(user: CurrentUser) -> None:
+    """Per-user window for paid chat completions."""
+    await enforce_rate_limit(
+        f"docmind:rl:chat:{user.id}",
+        limit=get_settings().chat_rate_limit_per_minute,
+    )
+
+
 async def verify_allowed_origin(request: Request) -> None:
     """CSRF defence for cookie-authenticated state changes.
 
@@ -113,6 +121,7 @@ async def verify_allowed_origin(request: Request) -> None:
 __all__ = [
     "CurrentUser",
     "auth_rate_limit",
+    "chat_rate_limit",
     "get_current_user",
     "get_db",
     "resolve_optional_user",

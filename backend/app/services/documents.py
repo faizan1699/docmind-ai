@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import math
 import uuid
+from collections.abc import Sequence
 
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import NotFoundError, ServiceUnavailableError
+from app.core.exceptions import BadRequestError, NotFoundError, ServiceUnavailableError
 from app.models.document import Document, DocumentChunk, DocumentStatus
 from app.repositories.documents import DocumentRepository
 from app.services.storage import remove_stored_file, sanitize_filename
@@ -52,6 +53,47 @@ async def get_document(
     if document is None:
         raise NotFoundError("Document not found.")
     return document
+
+
+async def load_indexed_documents(
+    db: AsyncSession,
+    *,
+    owner_id: uuid.UUID,
+    document_ids: Sequence[uuid.UUID],
+) -> list[Document]:
+    """Resolve a requested scope to owned, indexed documents.
+
+    Missing or foreign IDs collapse into one 404 so the API never reveals
+    whether another tenant's document exists.
+    """
+    documents: list[Document] = []
+    seen: set[uuid.UUID] = set()
+    for document_id in document_ids:
+        if document_id in seen:
+            continue
+        seen.add(document_id)
+        document = await get_document(db, owner_id=owner_id, document_id=document_id)
+        if document.status is not DocumentStatus.INDEXED:
+            raise BadRequestError("Only indexed documents can be used here.")
+        documents.append(document)
+    return documents
+
+
+async def get_document_page(
+    db: AsyncSession,
+    *,
+    owner_id: uuid.UUID,
+    document_id: uuid.UUID,
+    page_number: int,
+) -> tuple[Document, list[DocumentChunk]]:
+    """Load one page's chunks for the owner-scoped viewer."""
+    if page_number < 1:
+        raise NotFoundError("Page not found.")
+    document = await get_document(db, owner_id=owner_id, document_id=document_id)
+    if document.page_count is not None and page_number > document.page_count:
+        raise NotFoundError("Page not found.")
+    chunks = await DocumentRepository(db).list_page_chunks(document.id, page_number)
+    return document, chunks
 
 
 async def rename_document(
