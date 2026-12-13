@@ -18,6 +18,9 @@ from app.core.database import check_database
 from app.core.exceptions import AppError, BadRequestError, NotFoundError
 from app.graphql.context import GraphQLContext
 from app.graphql.types import (
+    ConversationConnection,
+    ConversationDetailType,
+    ConversationType,
     DocumentConnection,
     DocumentStatusType,
     DocumentType,
@@ -26,6 +29,7 @@ from app.graphql.types import (
 )
 from app.models.document import DocumentStatus
 from app.models.user import User
+from app.services import conversations as conversation_service
 from app.services import documents as document_service
 from app.services import search as search_service
 from graphql import GraphQLError
@@ -71,6 +75,16 @@ def _parse_document_id(value: strawberry.ID) -> uuid.UUID:
     except ValueError as exc:
         raise GraphQLError(
             "Document id is invalid.",
+            extensions={"code": "bad_request"},
+        ) from exc
+
+
+def _parse_conversation_id(value: strawberry.ID) -> uuid.UUID:
+    try:
+        return uuid.UUID(str(value))
+    except ValueError as exc:
+        raise GraphQLError(
+            "Conversation id is invalid.",
             extensions={"code": "bad_request"},
         ) from exc
 
@@ -209,6 +223,47 @@ class Query:
             has_next=result.has_next,
         )
 
+    @strawberry.field(description="Paginated list of the caller's conversations.")
+    async def conversations(
+        self,
+        info: Info[GraphQLContext, Any],
+        page: int = 1,
+        page_size: int = 20,
+    ) -> ConversationConnection:
+        user = _require_user(info)
+        items, total, page, page_size, has_next = await conversation_service.list_conversations(
+            info.context["db"],
+            owner_id=user.id,
+            page=page,
+            page_size=page_size,
+        )
+        return ConversationConnection(
+            items=[ConversationType.from_model(item) for item in items],
+            total=total,
+            page=page,
+            page_size=page_size,
+            pages=(total + page_size - 1) // page_size if total else 0,
+            has_next=has_next,
+        )
+
+    @strawberry.field(description="A conversation with its message history and citations.")
+    async def conversation(
+        self,
+        info: Info[GraphQLContext, Any],
+        conversation_id: strawberry.ID,
+    ) -> ConversationDetailType:
+        user = _require_user(info)
+        try:
+            conversation = await conversation_service.get_conversation(
+                info.context["db"],
+                owner_id=user.id,
+                conversation_id=_parse_conversation_id(conversation_id),
+                with_messages=True,
+            )
+        except AppError as exc:
+            raise GraphQLError(exc.message, extensions={"code": exc.code}) from exc
+        return ConversationDetailType.from_model(conversation)
+
 
 @strawberry.type
 class Mutation:
@@ -246,6 +301,61 @@ class Mutation:
             )
         except NotFoundError as exc:
             raise _not_found(exc) from exc
+        return True
+
+    @strawberry.mutation(description="Create a conversation with an optional document scope.")
+    async def create_conversation(
+        self,
+        info: Info[GraphQLContext, Any],
+        title: str | None = None,
+        document_ids: list[strawberry.ID] | None = None,
+    ) -> ConversationType:
+        user = _require_user(info)
+        try:
+            conversation = await conversation_service.create_conversation(
+                info.context["db"],
+                owner_id=user.id,
+                title=title,
+                document_ids=_parse_document_ids(document_ids),
+            )
+        except AppError as exc:
+            raise GraphQLError(exc.message, extensions={"code": exc.code}) from exc
+        return ConversationType.from_model(conversation)
+
+    @strawberry.mutation(description="Rename one of the caller's conversations.")
+    async def rename_conversation(
+        self,
+        info: Info[GraphQLContext, Any],
+        conversation_id: strawberry.ID,
+        title: str,
+    ) -> ConversationType:
+        user = _require_user(info)
+        try:
+            conversation = await conversation_service.rename_conversation(
+                info.context["db"],
+                owner_id=user.id,
+                conversation_id=_parse_conversation_id(conversation_id),
+                title=title,
+            )
+        except AppError as exc:
+            raise GraphQLError(exc.message, extensions={"code": exc.code}) from exc
+        return ConversationType.from_model(conversation)
+
+    @strawberry.mutation(description="Delete a conversation and its messages.")
+    async def delete_conversation(
+        self,
+        info: Info[GraphQLContext, Any],
+        conversation_id: strawberry.ID,
+    ) -> bool:
+        user = _require_user(info)
+        try:
+            await conversation_service.delete_conversation(
+                info.context["db"],
+                owner_id=user.id,
+                conversation_id=_parse_conversation_id(conversation_id),
+            )
+        except AppError as exc:
+            raise GraphQLError(exc.message, extensions={"code": exc.code}) from exc
         return True
 
 
